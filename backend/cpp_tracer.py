@@ -65,6 +65,9 @@ def _instrument(code: str) -> str:
     return "\n".join(out)
 
 
+from cpp_flow_builder import build_cpp_flow_graph
+
+
 def trace_cpp(code: str, timeout: float = 6.0) -> Dict[str, Any]:
     if not shutil.which("g++"):
         return {"language": "cpp", "code": code, "steps": [],
@@ -131,6 +134,7 @@ def trace_cpp(code: str, timeout: float = 6.0) -> Dict[str, Any]:
                     "console": stdout, "recursion_depth": 0, "note": note,
                 }],
                 "error": err, "truncated": False, "instrumented": False,
+                "flow_graph": build_cpp_flow_graph(code),
             }
 
         steps: List[Dict[str, Any]] = []
@@ -162,6 +166,7 @@ def trace_cpp(code: str, timeout: float = 6.0) -> Dict[str, Any]:
             "steps": steps,
             "error": err,
             "truncated": len(step_lines) >= 2000,
+            "flow_graph": build_cpp_flow_graph(code),
         }
     finally:
         try:
