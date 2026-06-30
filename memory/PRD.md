@@ -29,3 +29,22 @@ Interactive code execution visualizer for coding-interview prep. Every line anim
 - P1: React Flow-based animated pointer arrows between cards
 - P1: Java + JavaScript activation
 - P2: Voice walkthrough, problem-bank presets (LeetCode top 75), team workspaces
+
+## Phase 2 — Shipped (2026-02)
+- Real Python execution tracer (`backend/python_tracer.py`): `sys.settrace` in a sandboxed subprocess with 6 s timeout, 2 000-step cap, syntax-error & runtime-error surfacing. Filters tracer harness frames so only user code shows up in stack/variables/heap.
+- Real C++ execution tracer (`backend/cpp_tracer.py`): source-level line instrumentation + `g++ -std=c++17 -O0`, brace-depth gated so only in-function lines emit step markers. Returns clear "Compilation failed" or "timed out" errors.
+- Memory panel split: dedicated **Stack** (call frames + locals) and **Heap** (list/dict objects as cards) sections inside the right column. Best-effort pointer label connecting a frame local to its heap object.
+- Share-by-link: `POST /api/projects/{id}/share` mints `shr_*` token; public `GET /api/replay/{token}` exposes code+language (no owner identity). New `/replay/:token` frontend route is read-only and auto-plays the trace. Share button + copy dialog in the workspace toolbar.
+- Default playback speed lowered to 0.5×; added 0.25× option.
+
+## Tested (iteration 3) — PASS
+- Python tracer: real bubble sort + fibonacci + timeout + syntax-error all covered.
+- C++ tracer: spec snippet compiles & returns final console "15".
+- Workspace: variables panel shows USER vars (no tracer leak); Stack+Heap render; Share dialog yields a valid `/replay/...` URL; unauth replay loads.
+
+## Backlog (after Phase 2)
+- P1: Autosave + version history.
+- P1: Embed mode (iframe-friendly chrome).
+- P1: Java + JavaScript execution engines (use SpiderMonkey / Node for JS; ?Truffle for Java — investigate).
+- P1: Single-line C++ programs: insert step calls between same-line statements.
+- P2: Voice walkthrough, LeetCode problem-bank presets, team workspaces, freemium gating on AI Explain quota.
