@@ -324,20 +324,25 @@ def _parse_loop_header(stripped: str, line_no: int) -> Tuple[str, str, str] | No
         init, cond, _step = m.group(1), m.group(2), m.group(3)
         nm_match = re.search(r"\b(?:int\s+)?(\w+)\s*=", init)
         name = nm_match.group(1) if nm_match else f"loop@{line_no}"
-        # Try to extract loop total from `cond` like `i < n` or `i <= n`.
+        # Try to extract loop total from `cond` like `i < n` or `i >= 0`.
         cond_clean = cond.strip()
         total_expr = "-1LL"
-        cm = re.search(r"\w+\s*(<|<=|>|>=)\s*(.+?)\s*$", cond_clean)
+        cm = re.search(r"\w+\s*(<=|>=|<|>)\s*(.+?)\s*$", cond_clean)
         if cm:
             op, bound = cm.group(1), cm.group(2).strip()
             if op == "<":
                 total_expr = f"(long long)({bound})"
             elif op == "<=":
                 total_expr = f"(long long)(({bound}) + 1)"
-            elif op == ">":
-                total_expr = f"(long long)({bound})"
-            elif op == ">=":
-                total_expr = f"(long long)(({bound}) + 1)"
+            elif op in (">", ">="):
+                # Descending loop — count = init_expr - bound (+1 if >=).
+                init_m = re.search(r"=\s*(.+?)\s*$", init.strip())
+                if init_m:
+                    init_expr = init_m.group(1).strip()
+                    if op == ">":
+                        total_expr = f"(long long)(({init_expr}) - ({bound}))"
+                    else:  # >=
+                        total_expr = f"(long long)(({init_expr}) - ({bound}) + 1)"
         return name, total_expr, "for"
     m = _LOOP_WHILE_RE.match(stripped)
     if m:

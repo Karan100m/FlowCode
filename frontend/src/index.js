@@ -5,24 +5,38 @@ import "@/index.css";
 import App from "@/App";
 
 // Suppress the benign "ResizeObserver loop completed with undelivered notifications"
-// error that CRA's dev overlay incorrectly surfaces as a fatal error.  It's emitted
-// by Monaco + framer-motion when layouts re-measure mid-animation and the browser
-// safely handles it on the next frame.  Stopping its propagation prevents react-error-overlay
-// from intercepting it.
+// error that CRA's dev overlay surfaces as a fatal error.  Two-part defense:
+//   1. Wrap window.ResizeObserver so callbacks run inside requestAnimationFrame,
+//      breaking the synchronous notification loop that triggers the warning.
+//   2. Suppress any remaining 'error' / 'unhandledrejection' events whose message
+//      matches the pattern, before react-error-overlay can intercept them.
 const RESIZE_OBSERVER_RE = /ResizeObserver loop (completed with undelivered notifications|limit exceeded)/;
-window.addEventListener("error", (e) => {
-  if (e && e.message && RESIZE_OBSERVER_RE.test(e.message)) {
-    e.stopImmediatePropagation();
-    e.preventDefault();
+if (typeof window !== "undefined" && window.ResizeObserver) {
+  const NativeRO = window.ResizeObserver;
+  class SafeResizeObserver extends NativeRO {
+    constructor(cb) {
+      super((entries, observer) => {
+        // Defer to the next frame so React's render commit + the observer
+        // callback don't both run inside the same synchronous loop.
+        window.requestAnimationFrame(() => {
+          try { cb(entries, observer); } catch (_) { /* swallow */ }
+        });
+      });
+    }
   }
-}, true);
-window.addEventListener("unhandledrejection", (e) => {
-  const msg = e && e.reason && (e.reason.message || String(e.reason));
+  window.ResizeObserver = SafeResizeObserver;
+}
+const _suppress = (e) => {
+  const msg = e && (e.message || (e.reason && (e.reason.message || String(e.reason))));
   if (msg && RESIZE_OBSERVER_RE.test(msg)) {
     e.stopImmediatePropagation();
     e.preventDefault();
+    return true;
   }
-}, true);
+  return false;
+};
+window.addEventListener("error", _suppress, true);
+window.addEventListener("unhandledrejection", _suppress, true);
 
 const queryClient = new QueryClient({
   defaultOptions: {
