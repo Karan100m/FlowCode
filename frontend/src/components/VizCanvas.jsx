@@ -4,6 +4,9 @@ import { TEST_IDS } from "@/lib/testIds";
 import ValueFlip from "@/components/ValueFlip";
 
 function VarCard({ v }) {
+  const display = v.kind === "str" ? `"${v.value}"` :
+                  v.kind === "dbl" ? Number(v.value).toString() :
+                  v.value;
   return (
     <motion.div layout
       initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
@@ -13,13 +16,63 @@ function VarCard({ v }) {
       <div className="font-mono text-xs mt-0.5 flex items-baseline gap-1">
         <span className="text-amber-300">{v.name}</span>
         <span className="text-neutral-500">=</span>
-        <ValueFlip value={v.value} className="text-neutral-100"/>
+        <ValueFlip value={display} className="text-neutral-100"/>
       </div>
     </motion.div>
   );
 }
 
-function ArrayView({ arr }) {
+function MapCard({ m }) {
+  return (
+    <motion.div layout
+      initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+      className="rounded-md border border-white/10 bg-white/[0.03] px-3 py-2"
+    >
+      <div className="font-mono text-xs text-neutral-400 mb-1">
+        <span className="text-amber-300">{m.name}</span>
+        <span className="text-neutral-500"> · map · {m.entries.length}</span>
+      </div>
+      <div className="flex gap-1.5 flex-wrap">
+        {m.entries.length === 0 ? (
+          <span className="text-[11px] text-neutral-500 font-mono">{"{ }"}</span>
+        ) : m.entries.map((e, i) => (
+          <motion.div key={`${m.name}-${e.key}`} layout
+            className="rounded border border-amber-400/30 bg-amber-400/[0.06] px-2 py-0.5 font-mono text-[11px]">
+            <span className="text-amber-200">{String(e.key)}</span>
+            <span className="text-neutral-500"> → </span>
+            <span className="text-neutral-100">{String(e.value)}</span>
+          </motion.div>
+        ))}
+      </div>
+    </motion.div>
+  );
+}
+
+function SetCard({ s }) {
+  return (
+    <motion.div layout
+      initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+      className="rounded-md border border-white/10 bg-white/[0.03] px-3 py-2"
+    >
+      <div className="font-mono text-xs text-neutral-400 mb-1">
+        <span className="text-amber-300">{s.name}</span>
+        <span className="text-neutral-500"> · set · {s.items.length}</span>
+      </div>
+      <div className="flex gap-1.5 flex-wrap">
+        {s.items.length === 0 ? (
+          <span className="text-[11px] text-neutral-500 font-mono">{"{ }"}</span>
+        ) : s.items.map((x, i) => (
+          <motion.div key={`${s.name}-${x}`} layout
+            className="rounded-full border border-emerald-400/30 bg-emerald-400/[0.06] px-2 py-0.5 font-mono text-[11px] text-emerald-200">
+            {String(x)}
+          </motion.div>
+        ))}
+      </div>
+    </motion.div>
+  );
+}
+
+function ArrayView({ arr, cursors }) {
   const highlights = new Set(arr.highlights || []);
   const swap = arr.swap || null;
   const cells = arr.elements.map((el, idx) =>
@@ -27,6 +80,7 @@ function ArrayView({ arr }) {
       ? { id: `${arr.name}-id-${el.id}`, value: el.value, idx }
       : { id: `${arr.name}-pos-${idx}`, value: el, idx }
   );
+  // cursors is { idx: [name1, name2, ...] } — indices that match int-variable values.
   return (
     <div>
       <div className="font-mono text-xs text-neutral-400 mb-2">{arr.name}</div>
@@ -34,28 +88,41 @@ function ArrayView({ arr }) {
         {cells.map((c) => {
           const isHL = highlights.has(c.idx);
           const isSwap = swap && (swap[0] === c.idx || swap[1] === c.idx);
+          const cursorNames = cursors && cursors[c.idx];
           return (
-            <motion.div key={c.id} layout layoutId={c.id}
-              animate={isSwap ? { y: [0, -16, 0], scale: [1, 1.04, 1] } : { y: 0, scale: 1 }}
-              transition={{
-                layout: { type: "spring", stiffness: 280, damping: 26, mass: 0.6 },
-                duration: 0.55,
-              }}
-              className={`min-w-10 h-10 px-2 grid place-items-center rounded-md font-mono text-sm border ${
-                isHL ? "border-amber-400 bg-amber-400/10 text-amber-200" :
+            <div key={c.id} className="flex flex-col items-center">
+              {/* cursor labels above the cell — only render slot if any cursor present */}
+              <div className="h-5 flex flex-col items-center justify-end font-mono text-[10px] leading-none">
+                {cursorNames && cursorNames.length > 0 && (
+                  <motion.div
+                    layoutId={`cursor-${cursorNames.join("-")}-${c.idx}`}
+                    initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }}
+                    className="flex items-center gap-0.5 text-amber-300"
+                  >
+                    <span>{cursorNames.join(",")}</span>
+                  </motion.div>
+                )}
+                {cursorNames && cursorNames.length > 0 && (
+                  <span className="text-amber-300 text-[9px] leading-none">▼</span>
+                )}
+              </div>
+              <motion.div layout layoutId={c.id}
+                animate={isSwap ? { y: [0, -16, 0], scale: [1, 1.04, 1] } : { y: 0, scale: 1 }}
+                transition={{
+                  layout: { type: "spring", stiffness: 280, damping: 26, mass: 0.6 },
+                  duration: 0.55,
+                }}
+                className={`min-w-10 h-10 px-2 grid place-items-center rounded-md font-mono text-sm border ${
+                  cursorNames && cursorNames.length > 0 ? "border-amber-300 bg-amber-400/15 text-amber-100" :
+                  isHL ? "border-amber-400 bg-amber-400/10 text-amber-200" :
                        "border-white/10 bg-white/[0.03] text-neutral-200"
-              }`}
-            ><ValueFlip value={c.value}/></motion.div>
+                }`}
+              ><ValueFlip value={c.value}/></motion.div>
+              <div className="min-w-10 text-center font-mono text-[10px] text-neutral-500 mt-0.5">{c.idx}</div>
+            </div>
           );
         })}
       </div>
-      {cells.length > 0 && (
-        <div className="flex gap-1.5 mt-1 flex-wrap">
-          {cells.map((_, i) => (
-            <div key={i} className="min-w-10 text-center font-mono text-[10px] text-neutral-500">{i}</div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -101,11 +168,48 @@ export default function VizCanvas({ step }) {
         </div>
       </section>
 
-      {(step.arrays || []).length > 0 && (
+      {(step.arrays || []).length > 0 && (() => {
+        // Compute index cursors: map each array's valid index → which int-vars point at it.
+        // We only treat numeric variables with kind=int (or unspecified) as potential cursors.
+        const intVars = (step.variables || []).filter(
+          (v) => (v.kind === "int" || v.kind === undefined) && typeof v.value === "number"
+        );
+        return (
+          <section>
+            <div className="label-eyebrow mb-2">Arrays</div>
+            <div className="space-y-4">
+              {step.arrays.map((a) => {
+                const cursors = {};
+                for (const v of intVars) {
+                  if (v.value >= 0 && v.value < a.elements.length) {
+                    (cursors[v.value] = cursors[v.value] || []).push(v.name);
+                  }
+                }
+                return <ArrayView key={a.name} arr={a} cursors={cursors} />;
+              })}
+            </div>
+          </section>
+        );
+      })()}
+
+      {(step.maps || []).length > 0 && (
         <section>
-          <div className="label-eyebrow mb-2">Arrays</div>
-          <div className="space-y-4">
-            {step.arrays.map((a) => <ArrayView key={a.name} arr={a} />)}
+          <div className="label-eyebrow mb-2">Maps</div>
+          <div className="space-y-2">
+            <AnimatePresence>
+              {step.maps.map((m) => <MapCard key={m.name} m={m} />)}
+            </AnimatePresence>
+          </div>
+        </section>
+      )}
+
+      {(step.sets || []).length > 0 && (
+        <section>
+          <div className="label-eyebrow mb-2">Sets</div>
+          <div className="space-y-2">
+            <AnimatePresence>
+              {step.sets.map((s) => <SetCard key={s.name} s={s} />)}
+            </AnimatePresence>
           </div>
         </section>
       )}

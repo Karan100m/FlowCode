@@ -29,7 +29,13 @@ from typing import Any, Dict, List, Tuple
 
 HEADER = r"""
 #include <cstdio>
+#include <cstring>
 #include <vector>
+#include <string>
+#include <unordered_map>
+#include <map>
+#include <set>
+#include <unordered_set>
 struct __FcLoopFrame { const char* name; long long iter; long long total; };
 static __FcLoopFrame __fc_lstack[16];
 static int __fc_lstop = -1;
@@ -53,6 +59,9 @@ extern "C" void __fc_step__(int line) {
 extern "C" void __fc_int__(const char* name, long long v) {
     fprintf(stderr, "<<FV:%s=%lld>>", name, v);
 }
+extern "C" void __fc_dbl__(const char* name, double v) {
+    fprintf(stderr, "<<FD:%s=%.6g>>", name, v);
+}
 extern "C" void __fc_vec__(const char* name, const std::vector<int>& v) {
     fprintf(stderr, "<<FA:%s=[", name);
     for (size_t __i = 0; __i < v.size(); ++__i) {
@@ -60,6 +69,71 @@ extern "C" void __fc_vec__(const char* name, const std::vector<int>& v) {
         fprintf(stderr, "%d", v[__i]);
     }
     fprintf(stderr, "]>>");
+}
+// String emission with simple escaping: replace |>< with hex codes so the
+// stderr marker grammar stays unambiguous; truncate to 256 chars.
+static void __fc_emit_str_escaped(const std::string& s, size_t cap = 256) {
+    size_t n = s.size() < cap ? s.size() : cap;
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '|' || c == '>' || c == '<' || c == '\\' || c == '"' || c < 32 || c > 126) {
+            fprintf(stderr, "\\x%02x", c);
+        } else {
+            fputc((int)c, stderr);
+        }
+    }
+    if (s.size() > cap) fprintf(stderr, "…");
+}
+extern "C" void __fc_str__(const char* name, const std::string& v) {
+    fprintf(stderr, "<<FS:%s=\"", name);
+    __fc_emit_str_escaped(v);
+    fprintf(stderr, "\">>");
+}
+// Map<int,int>
+extern "C" void __fc_map_ii__(const char* name, const std::unordered_map<int,int>& m) {
+    fprintf(stderr, "<<FH:%s={", name);
+    bool first = true;
+    for (auto& kv : m) {
+        if (!first) fprintf(stderr, ",");
+        first = false;
+        fprintf(stderr, "%d:%d", kv.first, kv.second);
+    }
+    fprintf(stderr, "}>>");
+}
+// Map<string,int>
+extern "C" void __fc_map_si__(const char* name, const std::unordered_map<std::string,int>& m) {
+    fprintf(stderr, "<<FH:%s={", name);
+    bool first = true;
+    for (auto& kv : m) {
+        if (!first) fprintf(stderr, ",");
+        first = false;
+        fputc('"', stderr);
+        __fc_emit_str_escaped(kv.first, 32);
+        fprintf(stderr, "\":%d", kv.second);
+    }
+    fprintf(stderr, "}>>");
+}
+// Set<int>
+extern "C" void __fc_set_i__(const char* name, const std::set<int>& s) {
+    fprintf(stderr, "<<FT:%s={", name);
+    bool first = true;
+    for (int x : s) {
+        if (!first) fprintf(stderr, ",");
+        first = false;
+        fprintf(stderr, "%d", x);
+    }
+    fprintf(stderr, "}>>");
+}
+// Unordered_set<int>
+extern "C" void __fc_uset_i__(const char* name, const std::unordered_set<int>& s) {
+    fprintf(stderr, "<<FT:%s={", name);
+    bool first = true;
+    for (int x : s) {
+        if (!first) fprintf(stderr, ",");
+        first = false;
+        fprintf(stderr, "%d", x);
+    }
+    fprintf(stderr, "}>>");
 }
 """
 
@@ -74,10 +148,20 @@ _UNBRACED_CTRL_RE = re.compile(
 )
 
 # Variable declaration patterns (must be on their own line and end with ';' or '(' or '=').
-_INT_LINE_RE = re.compile(r"^\s*int\s+([^;]+);\s*$")
+_INT_LINE_RE = re.compile(
+    r"^\s*(?:unsigned\s+|signed\s+)?(?:long\s+long|long|short|int)\s+([^;]+);\s*$"
+)
+_DBL_LINE_RE = re.compile(r"^\s*(?:double|float)\s+([^;]+);\s*$")
+_STR_LINE_RE = re.compile(r"^\s*(?:std::)?string\s+([^;]+);\s*$")
 _VEC_LINE_RE = re.compile(r"^\s*(?:std::)?vector\s*<\s*int\s*>\s*([^;]+);\s*$")
 # Same but allowing initializer: `vector<int> v(n);` or `vector<int> v = {...};`
 _VEC_INIT_RE = re.compile(r"^\s*(?:std::)?vector\s*<\s*int\s*>\s*(\w+)\s*(?:[=({])")
+_STR_INIT_RE = re.compile(r"^\s*(?:std::)?string\s+(\w+)\s*(?:[=({])")
+# Maps & sets — capture the variable name (single-decl form is enough for MVP).
+_MAP_II_RE   = re.compile(r"^\s*(?:std::)?(?:unordered_)?map\s*<\s*int\s*,\s*int\s*>\s*(\w+)\b")
+_MAP_SI_RE   = re.compile(r"^\s*(?:std::)?(?:unordered_)?map\s*<\s*(?:std::)?string\s*,\s*int\s*>\s*(\w+)\b")
+_SET_I_RE    = re.compile(r"^\s*(?:std::)?set\s*<\s*int\s*>\s*(\w+)\b")
+_USET_I_RE   = re.compile(r"^\s*(?:std::)?unordered_set\s*<\s*int\s*>\s*(\w+)\b")
 
 # Loop headers ending with `{` on the same line.
 _LOOP_FOR_RE   = re.compile(r"^\s*for\s*\(([^;]*);([^;]*);([^)]*)\)\s*\{\s*$")
@@ -104,16 +188,40 @@ def _split_top_level(s: str, sep: str = ",") -> List[str]:
 
 
 def _parse_decls(stripped: str) -> List[Tuple[str, str]]:
-    """Return [(name, kind)] for `int`/`vector<int>` declarations on this line."""
+    """Return [(name, kind)] for tracked-type declarations on this line.
+
+    Kinds: 'int' (any integral), 'dbl' (double/float), 'str' (string),
+           'vec_int' (vector<int>), 'map_ii', 'map_si', 'set_i', 'uset_i'.
+    """
     decls: List[Tuple[str, str]] = []
-    # int x;  /  int x = 5;  /  int x = 0, y = 1;
+    # int x;  /  long x = 5;  /  long long x = 0, y = 1;
     m = _INT_LINE_RE.match(stripped)
+    if m:
+        for part in _split_top_level(m.group(1), ","):
+            nm = re.match(r"\s*[&*]?\s*(\w+)", part.strip())
+            if nm and nm.group(1) not in _RESERVED:
+                decls.append((nm.group(1), "int"))
+        return decls
+    # double x;  /  float x = 1.5;
+    m = _DBL_LINE_RE.match(stripped)
     if m:
         for part in _split_top_level(m.group(1), ","):
             nm = re.match(r"\s*(\w+)", part.strip())
             if nm and nm.group(1) not in _RESERVED:
-                decls.append((nm.group(1), "int"))
+                decls.append((nm.group(1), "dbl"))
         return decls
+    # string x;  /  string a, b;
+    m = _STR_LINE_RE.match(stripped)
+    if m:
+        for part in _split_top_level(m.group(1), ","):
+            nm = re.match(r"\s*(\w+)", part.strip())
+            if nm and nm.group(1) not in _RESERVED:
+                decls.append((nm.group(1), "str"))
+        return decls
+    # string s = "..."  /  string s("...")
+    m = _STR_INIT_RE.match(stripped)
+    if m:
+        return [(m.group(1), "str")]
     # vector<int> v;  /  vector<int> a, b;
     m = _VEC_LINE_RE.match(stripped)
     if m:
@@ -126,6 +234,20 @@ def _parse_decls(stripped: str) -> List[Tuple[str, str]]:
     m = _VEC_INIT_RE.match(stripped)
     if m:
         decls.append((m.group(1), "vec_int"))
+        return decls
+    # Maps and sets
+    m = _MAP_II_RE.match(stripped)
+    if m:
+        return [(m.group(1), "map_ii")]
+    m = _MAP_SI_RE.match(stripped)
+    if m:
+        return [(m.group(1), "map_si")]
+    m = _SET_I_RE.match(stripped)
+    if m:
+        return [(m.group(1), "set_i")]
+    m = _USET_I_RE.match(stripped)
+    if m:
+        return [(m.group(1), "uset_i")]
     return decls
 
 
@@ -142,24 +264,51 @@ def _parse_func_params(stripped: str) -> List[Tuple[str, str]]:
         p = p.strip()
         if not p:
             continue
+        # vector<int> / vector<int>& / const vector<int>&
         vm = re.match(r"(?:const\s+)?(?:std::)?vector\s*<\s*int\s*>\s*[&*]?\s*(\w+)\s*(?:=.*)?$", p)
         if vm:
             out.append((vm.group(1), "vec_int"))
             continue
-        im = re.match(r"(?:const\s+)?int\s*[&*]?\s*(\w+)\s*(?:=.*)?$", p)
+        # string / string& / const string&
+        sm = re.match(r"(?:const\s+)?(?:std::)?string\s*[&*]?\s*(\w+)\s*(?:=.*)?$", p)
+        if sm:
+            out.append((sm.group(1), "str"))
+            continue
+        # double / float
+        dm = re.match(r"(?:const\s+)?(?:double|float)\s*[&*]?\s*(\w+)\s*(?:=.*)?$", p)
+        if dm:
+            out.append((dm.group(1), "dbl"))
+            continue
+        # int / long / long long / short (and unsigned/signed prefixes)
+        im = re.match(
+            r"(?:const\s+)?(?:unsigned\s+|signed\s+)?(?:long\s+long|long|short|int)\s*[&*]?\s*(\w+)\s*(?:=.*)?$",
+            p,
+        )
         if im:
             out.append((im.group(1), "int"))
     return out
 
 
 def _snapshot_call(in_scope: List[Tuple[str, str, int]]) -> str:
-    """Inline C++ statement that emits one FV/FA marker per in-scope variable."""
+    """Inline C++ statement that emits one marker per in-scope variable."""
     parts: List[str] = []
     for nm, kind, _depth in in_scope:
         if kind == "int":
             parts.append(f'__fc_int__("{nm}", (long long)({nm}));')
+        elif kind == "dbl":
+            parts.append(f'__fc_dbl__("{nm}", (double)({nm}));')
+        elif kind == "str":
+            parts.append(f'__fc_str__("{nm}", {nm});')
         elif kind == "vec_int":
             parts.append(f'__fc_vec__("{nm}", {nm});')
+        elif kind == "map_ii":
+            parts.append(f'__fc_map_ii__("{nm}", {nm});')
+        elif kind == "map_si":
+            parts.append(f'__fc_map_si__("{nm}", {nm});')
+        elif kind == "set_i":
+            parts.append(f'__fc_set_i__("{nm}", {nm});')
+        elif kind == "uset_i":
+            parts.append(f'__fc_uset_i__("{nm}", {nm});')
     return " ".join(parts)
 
 
@@ -208,11 +357,25 @@ def _instrument(code: str) -> str:
     lines = code.split("\n")
     out: List[str] = [HEADER]
     in_scope: List[Tuple[str, str, int]] = []  # (name, kind, declared_at_depth)
-    # Each entry: depth_at_which_loop_was_opened (i.e. brace_depth right after the loop's `{`).
-    # When a closing `}` brings depth back below this, we emit __fc_loop_exit().
     loop_open_depths: List[int] = []
     brace_depth = 0
     prev_nonblank = ""
+
+    # Precompute: for each line index (0-based), does the next non-blank line
+    # start with `else`?  Used to avoid injecting a marker that would orphan an
+    # else clause (e.g. on inline `if(cond) stmt;` lines).
+    next_is_else = [False] * len(lines)
+    next_nonblank: List[str] = []
+    last = ""
+    for i in range(len(lines) - 1, -1, -1):
+        s = lines[i].strip()
+        next_nonblank.append(last)
+        if s:
+            last = s
+    next_nonblank.reverse()
+    for i, nxt in enumerate(next_nonblank):
+        if re.match(r"^\s*else\b", nxt):
+            next_is_else[i] = True
 
     for idx, raw in enumerate(lines, start=1):
         line = raw
@@ -222,7 +385,6 @@ def _instrument(code: str) -> str:
         depth_after = brace_depth + opens - closes
         indent = line[: len(line) - len(line.lstrip())]
 
-        # --- Loop entry detection (before emitting the line) ---
         loop_info = _parse_loop_header(stripped, idx)
         if loop_info is not None:
             name, total_expr, _kind = loop_info
@@ -230,25 +392,14 @@ def _instrument(code: str) -> str:
 
         out.append(line)
 
-        # If this line opened a loop, immediately bump the iteration counter
-        # so the first body step sees iter=1.
         if loop_info is not None:
             out.append(f"{indent}__fc_loop_iter();")
             loop_open_depths.append(depth_after)
 
-        # --- Loop exit detection ---
-        # If closing braces dropped depth below one or more loop-open depths, emit exits.
         while loop_open_depths and depth_after < loop_open_depths[-1]:
             loop_open_depths.pop()
             out.append(f"{indent}__fc_loop_exit();")
-            # We also need to re-bump iter for outer loops? No — outer loop's iter
-            # counter is updated independently when control returns to its body start.
-        # --- Per-iteration re-entry: if a closing `}` brings us back to the
-        # immediate loop body depth, the loop's body will re-enter on the
-        # next iteration; the existing `__fc_loop_iter()` after the loop
-        # header will be hit again, so no extra emission here.
 
-        # 1) Variable declarations
         is_func_open = (
             brace_depth == 0
             and opens >= 1
@@ -262,12 +413,10 @@ def _instrument(code: str) -> str:
             for nm, kind in _parse_decls(stripped):
                 in_scope.append((nm, kind, decl_depth))
 
-        # 2) Pop scopes that just closed
         if depth_after < brace_depth + opens:
             in_scope = [v for v in in_scope if v[2] <= depth_after]
         brace_depth = depth_after
 
-        # 3) Emit step marker + variable snapshot
         skip_inject = (
             depth_after <= 0
             or not stripped
@@ -275,6 +424,11 @@ def _instrument(code: str) -> str:
             or _FUNC_SIG_RE.match(stripped)
             or not (stripped.endswith(";") or stripped.endswith("}"))
             or _UNBRACED_CTRL_RE.match(prev_nonblank)
+            # Don't break an inline `if (cond) stmt;` / `else stmt;` pair: if
+            # the very next non-blank line starts with `else`, this line is
+            # part of an if/else chain and we must not insert any statement
+            # between them.
+            or next_is_else[idx - 1]
         )
         if not skip_inject:
             snapshot = _snapshot_call(in_scope)
@@ -314,14 +468,30 @@ _EVENT_RE = re.compile(
     r"<<FC:(\d+)>>"                                # 1: line number
     r"|<<FL:([^|]+?)\|(-?\d+)\|(-?\d+)>>"          # 2: loop name, 3: iter, 4: total
     r"|<<FV:([A-Za-z_]\w*)=(-?\d+)>>"              # 5: int name, 6: int value
-    r"|<<FA:([A-Za-z_]\w*)=\[([^\]]*)\]>>"         # 7: array name, 8: comma-joined ints
+    r"|<<FD:([A-Za-z_]\w*)=([^>]+?)>>"             # 7: dbl name, 8: dbl literal
+    r"|<<FS:([A-Za-z_]\w*)=\"([^\"]*)\">>"         # 9: str name, 10: escaped str
+    r"|<<FA:([A-Za-z_]\w*)=\[([^\]]*)\]>>"         # 11: array name, 12: comma ints
+    r"|<<FH:([A-Za-z_]\w*)=\{([^}]*)\}>>"          # 13: map name, 14: k:v pairs
+    r"|<<FT:([A-Za-z_]\w*)=\{([^}]*)\}>>"          # 15: set name, 16: items
 )
+
+
+def _unescape_str(s: str) -> str:
+    return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), s)
 
 
 def _parse_events(stderr: str, max_steps: int = 2000):
     steps: List[Dict[str, Any]] = []
     current: Dict[str, Any] | None = None
     seen_names: set = set()
+
+    def _add_var(name: str, value, kind: str = "primitive"):
+        if current is None or name in seen_names:
+            return
+        seen_names.add(name)
+        current["variables"].append({"name": name, "value": value, "scope": "local", "kind": kind})
+        current["call_stack"][0]["locals"][name] = value
+
     for m in _EVENT_RE.finditer(stderr):
         if m.group(1) is not None:
             if current is not None:
@@ -333,6 +503,8 @@ def _parse_events(stderr: str, max_steps: int = 2000):
                 "line": ln,
                 "variables": [],
                 "arrays": [],
+                "maps": [],
+                "sets": [],
                 "call_stack": [{"function": "<main>", "line": ln, "locals": {}}],
                 "console": "",
                 "recursion_depth": 0,
@@ -340,30 +512,55 @@ def _parse_events(stderr: str, max_steps: int = 2000):
             }
             seen_names = set()
         elif m.group(2) is not None and current is not None:
-            # Loop frame for this step (innermost active loop).
-            name = m.group(2)
             iter_n = int(m.group(3))
             total = int(m.group(4))
             current["loop"] = {
-                "name": name,
-                # The frontend uses 0-based current; subtract 1 since iter is 1-based.
+                "name": m.group(2),
                 "current": max(0, iter_n - 1),
                 "total": total,
             }
-        elif m.group(5) is not None and current is not None:
-            name, val = m.group(5), int(m.group(6))
-            if name in seen_names:
-                continue
-            seen_names.add(name)
-            current["variables"].append({"name": name, "value": val, "scope": "local"})
-            current["call_stack"][0]["locals"][name] = val
-        elif m.group(7) is not None and current is not None:
-            name, raw = m.group(7), m.group(8)
+        elif m.group(5) is not None:
+            _add_var(m.group(5), int(m.group(6)), "int")
+        elif m.group(7) is not None:
+            try:
+                _add_var(m.group(7), float(m.group(8)), "dbl")
+            except ValueError:
+                _add_var(m.group(7), m.group(8), "dbl")
+        elif m.group(9) is not None:
+            _add_var(m.group(9), _unescape_str(m.group(10)), "str")
+        elif m.group(11) is not None and current is not None:
+            name, raw = m.group(11), m.group(12)
             if name in seen_names:
                 continue
             seen_names.add(name)
             elements = [int(x) for x in raw.split(",")] if raw else []
             current["arrays"].append({"name": name, "elements": elements})
+        elif m.group(13) is not None and current is not None:
+            name, raw = m.group(13), m.group(14)
+            if name in seen_names:
+                continue
+            seen_names.add(name)
+            entries = []
+            if raw:
+                for pair in raw.split(","):
+                    if ":" in pair:
+                        k, v = pair.split(":", 1)
+                        # Strip quotes for string keys.
+                        if k.startswith('"') and k.endswith('"'):
+                            k = _unescape_str(k[1:-1])
+                        try:
+                            v_parsed = int(v)
+                        except ValueError:
+                            v_parsed = v
+                        entries.append({"key": k, "value": v_parsed})
+            current["maps"].append({"name": name, "entries": entries})
+        elif m.group(15) is not None and current is not None:
+            name, raw = m.group(15), m.group(16)
+            if name in seen_names:
+                continue
+            seen_names.add(name)
+            items = [int(x) for x in raw.split(",")] if raw else []
+            current["sets"].append({"name": name, "items": items})
     if current is not None:
         steps.append(current)
     return steps
@@ -439,7 +636,7 @@ def trace_cpp(code: str, timeout: float = 6.0, stdin: str = "") -> Dict[str, Any
             return {
                 "language": "cpp", "title": "Your C++ code", "code": code,
                 "steps": [{
-                    "line": 1, "variables": [], "arrays": [],
+                    "line": 1, "variables": [], "arrays": [], "maps": [], "sets": [],
                     "call_stack": [{"function": "<main>", "line": 1, "locals": {}}],
                     "console": stdout, "recursion_depth": 0,
                     "note": "Instrumentation skipped (complex C++ constructs). Showing program output only.",
@@ -451,11 +648,10 @@ def trace_cpp(code: str, timeout: float = 6.0, stdin: str = "") -> Dict[str, Any
         steps = _parse_events(stderr, max_steps=2000)
 
         if not steps:
-            # Instrumented compile succeeded but no markers fired (template-only, macros, etc.)
             return {
                 "language": "cpp", "title": "Your C++ code", "code": code,
                 "steps": [{
-                    "line": 1, "variables": [], "arrays": [],
+                    "line": 1, "variables": [], "arrays": [], "maps": [], "sets": [],
                     "call_stack": [{"function": "<main>", "line": 1, "locals": {}}],
                     "console": stdout, "recursion_depth": 0,
                     "note": "No step markers fired — showing program output only.",
