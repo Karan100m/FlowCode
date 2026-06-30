@@ -1,4 +1,5 @@
 import { motion, AnimatePresence } from "framer-motion";
+import { useEffect, useState } from "react";
 import { TEST_IDS } from "@/lib/testIds";
 
 function VarCard({ v }) {
@@ -63,6 +64,12 @@ function ArrayView({ arr }) {
 }
 
 export default function VizCanvas({ step }) {
+  const [lastLoop, setLastLoop] = useState(null);
+  useEffect(() => {
+    if (step?.loop) setLastLoop(step.loop);
+  }, [step]);
+  const loopToShow = step?.loop || lastLoop;
+
   if (!step) {
     return (
       <div data-testid={TEST_IDS.workspace.viz} className="h-full grid place-items-center text-neutral-500 font-mono text-sm">
@@ -73,7 +80,14 @@ export default function VizCanvas({ step }) {
   return (
     <div data-testid={TEST_IDS.workspace.viz} className="h-full overflow-auto p-6 space-y-6">
       {step.note && (
-        <div className="rounded-lg border border-amber-400/30 bg-amber-400/[0.06] px-4 py-3 font-mono text-sm text-amber-200 leading-relaxed">
+        <div
+          className="rounded-lg border px-4 py-3 font-mono text-sm leading-relaxed"
+          style={{
+            borderColor: "#426e86",
+            backgroundColor: "rgba(66, 110, 134, 0.18)",
+            color: "#cfe0ea",
+          }}
+        >
           {step.note}
         </div>
       )}
@@ -99,13 +113,13 @@ export default function VizCanvas({ step }) {
         </section>
       )}
 
-      {step.loop && (
+      {loopToShow && (
         <section>
           <div className="label-eyebrow mb-2">Loop</div>
           <div className="flex items-center gap-4">
             {(() => {
-              const total = Math.max(1, step.loop.total);
-              const pct = Math.min(1, Math.max(0, (step.loop.current + 1) / total));
+              const total = Math.max(1, loopToShow.total);
+              const pct = Math.min(1, Math.max(0, (loopToShow.current + 1) / total));
               const r = 30, c = 2 * Math.PI * r, off = c * (1 - pct);
               return (
                 <div className="relative size-[80px] shrink-0">
@@ -119,14 +133,14 @@ export default function VizCanvas({ step }) {
                     />
                   </svg>
                   <div className="absolute inset-0 grid place-items-center font-mono text-base text-amber-300 tabular-nums">
-                    {step.loop.current}
+                    {loopToShow.current}
                   </div>
                 </div>
               );
             })()}
             <div className="font-mono text-xs text-neutral-400">
-              <div><span className="text-neutral-500">var</span> <span className="text-amber-300">{step.loop.name}</span></div>
-              <div className="mt-1"><span className="text-neutral-500">iter</span> {step.loop.current} / {Math.max(0, step.loop.total - 1)}</div>
+              <div><span className="text-neutral-500">var</span> <span className="text-amber-300">{loopToShow.name}</span></div>
+              <div className="mt-1"><span className="text-neutral-500">iter</span> {loopToShow.current} / {Math.max(0, loopToShow.total - 1)}</div>
             </div>
           </div>
         </section>
