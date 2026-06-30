@@ -1,0 +1,24 @@
+{
+  "summary": "Backend-only verification of cpp_tracer fallback fix. 4/5 expected scenarios pass; the templated snippet from the request returns 0 steps because the fallback only triggers on COMPILE failure, not when the instrumenter compiles cleanly but injects zero markers (e.g., main body packed on a single line).",
+  "tested_scope": ["backend"],
+  "passed": [
+    "POST /api/execute (cpp Trapping Rain Water class-based): status=200, steps=26, error=null, last step console='6'",
+    "POST /api/execute (cpp multi-line sum 1..5): status=200, steps=7, last console='15\\n' — no regression on existing simple flow",
+    "POST /api/execute (cpp broken 'undefined_fn'): status=200, error starts with 'Compilation failed:' and includes g++ stderr (was not declared in this scope)",
+    "POST /api/execute {demo:'bubble_sort_py'}: status=200, steps=35, last console=[1,2,3,4,5] — python flow unaffected"
+  ],
+  "failed": [
+    {
+      "area": "backend / cpp_tracer fallback",
+      "issue": "Templated snippet from the test spec returns steps=0 with no console output and no 'instrumented:false' flag. The g++ compile of the instrumented source SUCCEEDS (because `template<typename T> T mx(...){...}` and `int main(){ ... }` are each one-line so brace_depth returns to <=0 immediately and no __fc_step__ calls are injected). step_lines is empty -> steps=[] -> stdout '7' is dropped entirely. The new _compile/fallback path only fires on compile-FAIL, not on zero-marker success.",
+      "evidence": "POST /api/execute {language:'cpp', code:'...template<typename T> T mx(T a,T b){return a>b?a:b;}\\nint main(){ cout << mx<int>(3,7) << endl; return 0; }'} -> {steps:[], error:null, instrumented:null}. Reproduced twice.",
+      "priority": "HIGH"
+    }
+  ],
+  "action_items": [
+    "In /app/backend/cpp_tracer.py trace_cpp(): after parsing step_lines from stderr, if step_lines is empty AND used_instrumentation is True, treat it as a fallback case — return the same synthetic single-step payload (console=stdout, instrumented:false, note='Instrumentation produced no markers — showing program output only.'). This will make the templated test (and any single-line-main snippet) return steps>=1 with console containing the program output."
+  ],
+  "success_rate": {"backend": "80%", "frontend": "not_tested"},
+  "retest_needed": true,
+  "full_testing_deferred": true
+}

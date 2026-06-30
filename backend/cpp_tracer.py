@@ -75,18 +75,27 @@ def trace_cpp(code: str, timeout: float = 6.0) -> Dict[str, Any]:
     try:
         src_path = Path(tmpdir) / "main.cpp"
         bin_path = Path(tmpdir) / "main"
-        src_path.write_text(instrumented)
 
-        compile_proc = subprocess.run(
-            ["g++", "-std=c++17", "-O0", "-w", str(src_path), "-o", str(bin_path)],
-            capture_output=True, text=True, timeout=15.0,
-        )
+        def _compile(source: str):
+            src_path.write_text(source)
+            return subprocess.run(
+                ["g++", "-std=c++17", "-O0", "-w", str(src_path), "-o", str(bin_path)],
+                capture_output=True, text=True, timeout=15.0,
+            )
+
+        compile_proc = _compile(instrumented)
+        used_instrumentation = True
         if compile_proc.returncode != 0:
-            return {
-                "language": "cpp", "code": code, "steps": [],
-                "error": "Compilation failed:\n" + (compile_proc.stderr.strip()[:2000]),
-                "truncated": False,
-            }
+            # Instrumenter tripped on complex constructs (classes, templates, lambdas, etc).
+            # Retry uncompiled-vanilla so the user at least gets program output.
+            compile_proc = _compile(code)
+            used_instrumentation = False
+            if compile_proc.returncode != 0:
+                return {
+                    "language": "cpp", "code": code, "steps": [],
+                    "error": "Compilation failed:\n" + (compile_proc.stderr.strip()[:2000]),
+                    "truncated": False,
+                }
 
         try:
             run_proc = subprocess.run(
@@ -100,6 +109,27 @@ def trace_cpp(code: str, timeout: float = 6.0) -> Dict[str, Any]:
 
         stdout = run_proc.stdout
         stderr = run_proc.stderr
+
+        if not used_instrumentation:
+            # Fallback: produce a single synthetic step so the UI has something to play.
+            err = None
+            if run_proc.returncode != 0:
+                err = f"Program exited with code {run_proc.returncode}."
+            note = "Instrumentation skipped (complex C++ constructs). Showing program output only."
+            steps = [{
+                "line": 1,
+                "variables": [],
+                "arrays": [],
+                "call_stack": [{"function": "<main>", "line": 1, "locals": {}}],
+                "console": stdout,
+                "recursion_depth": 0,
+                "note": note,
+            }]
+            return {
+                "language": "cpp", "title": "Your C++ code", "code": code,
+                "steps": steps, "error": err, "truncated": False,
+                "instrumented": False,
+            }
 
         # Parse step markers from stderr in order.
         step_lines = [int(m.group(1)) for m in re.finditer(r"<<FC:(\d+)>>", stderr)]
