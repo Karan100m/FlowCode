@@ -36,6 +36,13 @@ _SKIP_RE = re.compile(
     r"^\s*(#|//|/\*|\*|return\s*0\s*;\s*$|using\s+namespace|}|{|\s*$)"
 )
 _FUNC_SIG_RE = re.compile(r"^[\w\s:<>&*,]+\s+\w+\s*\([^)]*\)\s*\{?\s*$")
+# An *unbraced* control-flow header — the next physical line is its single-statement body.
+# Injecting a marker after that body would create two statements, breaking the if/else pairing.
+_UNBRACED_CTRL_RE = re.compile(
+    r"^\s*(else\s+if|if|while|for|switch)\b[^{;]*\)\s*$"   # `if (cond)`, `while (x)`, `for (...)`, etc.
+    r"|^\s*else\s*$"                                       # bare `else`
+    r"|^\s*do\s*$"                                         # bare `do`
+)
 
 
 def _instrument(code: str) -> str:
@@ -43,6 +50,7 @@ def _instrument(code: str) -> str:
     lines = code.split("\n")
     out: List[str] = [HEADER]
     brace_depth = 0
+    prev_nonblank = ""
     for idx, raw in enumerate(lines, start=1):
         line = raw
         stripped = line.strip()
@@ -53,15 +61,23 @@ def _instrument(code: str) -> str:
         out.append(line)
         brace_depth = depth_after
 
-        if depth_after <= 0:
-            # At global scope after this line — no injection.
-            continue
-        if not stripped or _SKIP_RE.match(stripped) or _FUNC_SIG_RE.match(stripped):
-            continue
-        if not (stripped.endswith(";") or stripped.endswith("}")):
-            continue
-        indent = line[: len(line) - len(line.lstrip())]
-        out.append(f"{indent}__fc_step__({idx});")
+        skip_inject = (
+            depth_after <= 0
+            or not stripped
+            or _SKIP_RE.match(stripped)
+            or _FUNC_SIG_RE.match(stripped)
+            or not (stripped.endswith(";") or stripped.endswith("}"))
+            # This line is the single-statement body of an unbraced control-flow header.
+            # Injecting a marker on the line below would split the body into two statements
+            # and break the if/else pairing (or do/while, for/while bodies).
+            or _UNBRACED_CTRL_RE.match(prev_nonblank)
+        )
+        if not skip_inject:
+            indent = line[: len(line) - len(line.lstrip())]
+            out.append(f"{indent}__fc_step__({idx});")
+
+        if stripped:
+            prev_nonblank = stripped
     return "\n".join(out)
 
 
