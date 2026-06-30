@@ -99,10 +99,12 @@ export default function Workspace() {
   const runViz = async () => {
     setRunning(true);
     try {
-      const t = await executeTrace({ language, code, demo: selectedDemo || undefined });
+      // Run button ALWAYS executes the editor's current code/language —
+      // never replay a previously-picked demo (that's what the demo dropdown does).
+      const t = await executeTrace({ language, code });
       setTrace(t); setStepIdx(0);
       if (t.error) { toast.error(t.error.split("\n")[0].slice(0, 120)); setPlaying(false); }
-      else { setPlaying(true); if (!selectedDemo) toast.success(`Traced ${t.steps?.length || 0} steps`); }
+      else { setPlaying(true); toast.success(`Traced ${t.steps?.length || 0} steps`); }
     } catch (e) {
       toast.error("Run failed");
     } finally { setRunning(false); }
@@ -130,6 +132,8 @@ export default function Workspace() {
 
   const onLanguage = (lng) => {
     setLanguage(lng);
+    // Switching language invalidates any previously-picked demo.
+    setSelectedDemo("");
     if (!code.trim()) setCode(SAMPLE[lng] || "");
   };
 
