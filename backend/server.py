@@ -15,6 +15,7 @@ import httpx
 from traces import get_trace, list_demo_traces
 from python_tracer import trace_python
 from cpp_tracer import trace_cpp
+from flow_builder import build_flow_graph
 
 # Load env
 ROOT_DIR = Path(__file__).parent
@@ -301,7 +302,11 @@ async def execute(payload: ExecuteRequest):
     - Otherwise, fall back to demo trace by language.
     """
     if payload.demo:
-        return get_trace(payload.demo, payload.language or "python", payload.code or "")
+        trace = get_trace(payload.demo, payload.language or "python", payload.code or "")
+        # Attach flow graph for python demos so the cinematic engine has nodes to render
+        if trace.get("language") == "python" and "flow_graph" not in trace:
+            trace = {**trace, "flow_graph": build_flow_graph(trace.get("code", ""))}
+        return trace
     code = (payload.code or "").strip()
     lang = (payload.language or "python").lower()
     if lang == "python" and code:

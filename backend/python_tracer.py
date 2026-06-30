@@ -11,6 +11,8 @@ import textwrap
 from pathlib import Path
 from typing import Any, Dict
 
+from flow_builder import build_flow_graph
+
 
 CHILD_PROGRAM = r'''
 import sys, io, json, traceback
@@ -228,7 +230,10 @@ def trace_python(code: str, timeout: float = 6.0) -> Dict[str, Any]:
         }
     json_blob = output[marker_start + len("<<<TRACE_JSON>>>\n"): marker_end]
     try:
-        return json.loads(json_blob)
+        result = json.loads(json_blob)
+        # Attach cinematic flow graph (Python only)
+        result["flow_graph"] = build_flow_graph(code)
+        return result
     except json.JSONDecodeError as e:
         return {
             "language": "python",

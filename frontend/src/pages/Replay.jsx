@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
 import CodeEditor from "@/components/CodeEditor";
+import FlowGraph from "@/components/FlowGraph";
 import VizCanvas from "@/components/VizCanvas";
 import MemoryView from "@/components/MemoryView";
 import ConsoleOutput from "@/components/ConsoleOutput";
@@ -70,7 +71,8 @@ export default function Replay() {
           <CodeEditor language={meta?.language || "python"} value={meta?.code || ""} onChange={() => {}} activeLine={currentStep?.line || 0}/>
         </div>
         <div className="col-span-12 lg:col-span-4 border-r border-white/5 min-h-0">
-          {!trace ? <div className="h-full grid place-items-center text-neutral-500 text-sm font-mono"><Loader2 className="animate-spin"/></div> : <VizCanvas step={currentStep}/>}
+          {!trace ? <div className="h-full grid place-items-center text-neutral-500 text-sm font-mono"><Loader2 className="animate-spin"/></div> :
+            trace.flow_graph?.length ? <FlowGraph flowGraph={trace.flow_graph} step={currentStep} prevLine={steps[stepIdx - 1]?.line}/> : <VizCanvas step={currentStep}/>}
         </div>
         <div className="col-span-12 lg:col-span-3 grid grid-rows-2 min-h-0">
           <div className="border-b border-white/5 min-h-0"><MemoryView step={currentStep}/></div>
