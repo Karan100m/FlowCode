@@ -39,28 +39,27 @@ _FUNC_SIG_RE = re.compile(r"^[\w\s:<>&*,]+\s+\w+\s*\([^)]*\)\s*\{?\s*$")
 
 
 def _instrument(code: str) -> str:
-    """Return code with __fc_step__(line) calls injected after each executable statement."""
+    """Inject __fc_step__(line) calls after each executable statement inside function bodies."""
     lines = code.split("\n")
     out: List[str] = [HEADER]
-    in_func = False
     brace_depth = 0
     for idx, raw in enumerate(lines, start=1):
         line = raw
         stripped = line.strip()
-        # Track brace depth (very rough)
-        brace_depth += stripped.count("{") - stripped.count("}")
+        opens = stripped.count("{")
+        closes = stripped.count("}")
+        # depth BEFORE this line executes (we inject AFTER the line, so use new depth)
+        depth_after = brace_depth + opens - closes
         out.append(line)
+        brace_depth = depth_after
 
-        if not stripped:
+        if depth_after <= 0:
+            # At global scope after this line — no injection.
             continue
-        if _SKIP_RE.match(stripped):
+        if not stripped or _SKIP_RE.match(stripped) or _FUNC_SIG_RE.match(stripped):
             continue
-        if _FUNC_SIG_RE.match(stripped):
+        if not (stripped.endswith(";") or stripped.endswith("}")):
             continue
-        if not stripped.endswith(";") and not stripped.endswith("}"):
-            # multi-line statement; skip injection for safety
-            continue
-        # Inject step marker after this line. Indentation match.
         indent = line[: len(line) - len(line.lstrip())]
         out.append(f"{indent}__fc_step__({idx});")
     return "\n".join(out)

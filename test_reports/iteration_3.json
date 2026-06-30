@@ -1,0 +1,35 @@
+{
+  "summary": "Both HIGH-priority bugs from iteration_2 are FIXED. (1) Workspace.jsx now loads cleanly under auth — Share2/Copy/Check icons resolve, no React error overlay, run/share/save buttons render. Variables panel shows USER vars (arr/i/j), Memory shows STACK + HEAP with the user's list, console prints '[3, 1, 2]'. Share dialog opens with a valid /replay/shr_* URL and unauth GET /api/replay returns code/name/language. (2) C++ instrumenter no longer emits __fc_step__ at global scope: spec C++ program now compiles, returns steps>0, error=null, and final console contains '15'. One minor residual: the alt single-line C++ (everything on one line with braced for-body) returns steps=0 with error=null — not a compile failure / not a regression, just no trace points hit on a single-line program.",
+  "tested_scope": ["backend", "frontend", "auth", "integration"],
+  "passed": [
+    "POST /api/execute (cpp spec snippet single-line for-body): steps=3, error=null, final console '15'",
+    "Workspace mounts under seeded session — no 'Share2/Copy/Check is not defined' overlay; no pageerror events",
+    "workspace-run-btn and workspace-share-btn render and are visible",
+    "After Run: VARIABLES shows user vars arr=[3,1,2], i=0, j=1 (no tracer harness leak)",
+    "Memory panel renders STACK (<module> @ line N) and HEAP (arr · list[3] = [3,1,2])",
+    "Console after full play: '[3, 1, 2]'",
+    "workspace-share-btn opens workspace-share-dialog with URL https://animate-code.preview.emergentagent.com/replay/shr_edc40b4ce2ac4a (input readable)",
+    "GET /api/replay/shr_edc40b4ce2ac4a (no auth) returns {name:'RetestWS', language:'python', code:...}"
+  ],
+  "failed": [
+    {
+      "area": "backend/cpp_tracer",
+      "issue": "C++ code where the entire program is on a single physical line (e.g. 'int main(){int s=0;for(...){s+=i;}cout<<s;return 0;}') returns steps=[] with error=null. Compiles fine (bug fix from iteration_2 holds) but no trace steps are emitted because instrumentation appears to be line-based. Not a regression of the reported bug, but the spec's bullet #2 expected steps>0.",
+      "evidence": "curl POST /api/execute language=cpp single-line body -> {steps:[], error:null, truncated:false}",
+      "priority": "LOW"
+    },
+    {
+      "area": "frontend/Workspace",
+      "issue": "Save button visible in UI but has no data-testid 'workspace-save-btn' (selector returned null). Functionality not tested due to missing testid.",
+      "evidence": "page.query_selector('[data-testid=workspace-save-btn]') -> None while Save button is visible in screenshot",
+      "priority": "LOW"
+    }
+  ],
+  "action_items": [
+    "OPTIONAL: Make C++ instrumenter inject step calls between statements on the same line so single-line bodies still emit steps>0.",
+    "OPTIONAL: Add data-testid='workspace-save-btn' to the Save button in Workspace.jsx for future test coverage."
+  ],
+  "success_rate": {"backend": "100% on the targeted regression (spec test #1 passes); test #2 compiles but yields 0 steps", "frontend": "100% on the targeted regression — workspace, run, variables/memory panels, share dialog all functional"},
+  "retest_needed": false,
+  "full_testing_deferred": true
+}
