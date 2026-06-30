@@ -67,6 +67,7 @@ class ExecuteRequest(BaseModel):
     language: Optional[str] = "python"
     code: Optional[str] = ""
     demo: Optional[str] = None  # demo key for pre-built traces
+    stdin: Optional[str] = ""   # input piped to the user program
 
 
 class ExplainRequest(BaseModel):
@@ -309,10 +310,11 @@ async def execute(payload: ExecuteRequest):
         return trace
     code = (payload.code or "").strip()
     lang = (payload.language or "python").lower()
+    user_stdin = payload.stdin or ""
     if lang == "python" and code:
-        return trace_python(payload.code or "")
+        return trace_python(payload.code or "", stdin=user_stdin)
     if lang == "cpp" and code:
-        return trace_cpp(payload.code or "")
+        return trace_cpp(payload.code or "", stdin=user_stdin)
     return get_trace("auto", lang, payload.code or "")
 
 

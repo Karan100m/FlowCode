@@ -15,13 +15,17 @@ from flow_builder import build_flow_graph
 
 
 CHILD_PROGRAM = r'''
-import sys, io, json, traceback
+import sys, io, json, traceback, os
 
 MAX_STEPS = 2000
 MAX_VAR_REPR = 240
 MAX_CONSOLE = 32_000
 
 code = sys.stdin.read()
+
+# Replace sys.stdin so user code's input()/sys.stdin.read() consume the
+# stdin payload passed by the parent (env FLOWCODE_STDIN) instead of EOF.
+sys.stdin = io.StringIO(os.environ.get("FLOWCODE_STDIN", ""))
 
 # Track console output via a tee that mirrors to a buffer.
 class TeeIO(io.TextIOBase):
@@ -196,8 +200,10 @@ sys.__stdout__.flush()
 '''
 
 
-def trace_python(code: str, timeout: float = 6.0) -> Dict[str, Any]:
+def trace_python(code: str, timeout: float = 6.0, stdin: str = "") -> Dict[str, Any]:
     """Run user Python code in a sandboxed subprocess; return execution trace."""
+    import os as _os
+    env = {**_os.environ, "FLOWCODE_STDIN": stdin or ""}
     try:
         proc = subprocess.run(
             [sys.executable, "-I", "-S", "-c", CHILD_PROGRAM],
@@ -205,6 +211,7 @@ def trace_python(code: str, timeout: float = 6.0) -> Dict[str, Any]:
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=env,
         )
     except subprocess.TimeoutExpired:
         return {

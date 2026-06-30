@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Play, ArrowLeft, Save, Loader2, Share2, Copy, Check } from "lucide-react";
+import { Play, ArrowLeft, Save, Loader2, Share2, Copy, Check, Terminal, ChevronDown, ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -54,6 +54,8 @@ export default function Workspace() {
   const [shareUrl, setShareUrl] = useState("");
   const [shareOpen, setShareOpen] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
+  const [stdinValue, setStdinValue] = useState("");
+  const [stdinOpen, setStdinOpen] = useState(false);
   const timerRef = useRef(null);
 
   const steps = trace?.steps || [];
@@ -101,7 +103,7 @@ export default function Workspace() {
     try {
       // Run button ALWAYS executes the editor's current code/language —
       // never replay a previously-picked demo (that's what the demo dropdown does).
-      const t = await executeTrace({ language, code });
+      const t = await executeTrace({ language, code, stdin: stdinValue });
       setTrace(t); setStepIdx(0);
       if (t.error) { toast.error(t.error.split("\n")[0].slice(0, 120)); setPlaying(false); }
       else { setPlaying(true); toast.success(`Traced ${t.steps?.length || 0} steps`); }
@@ -149,6 +151,13 @@ export default function Workspace() {
   };
 
   const activeLine = currentStep?.line || 0;
+
+  // Detect whether the current snippet reads stdin — auto-open the input panel.
+  const readsStdin = useMemo(
+    () => /\b(cin\s*>>|scanf\s*\(|getline\s*\(\s*cin|^[\s\w]*input\s*\(|sys\.stdin)/m.test(code || ""),
+    [code]
+  );
+  useEffect(() => { if (readsStdin) setStdinOpen(true); }, [readsStdin]);
 
   return (
     <div data-testid={TEST_IDS.workspace.container} className="h-screen w-screen bg-[#0A0A0A] text-neutral-100 flex flex-col overflow-hidden">
@@ -208,8 +217,38 @@ export default function Workspace() {
       {/* main grid */}
       <div className="flex-1 grid grid-cols-12 min-h-0">
         {/* Editor */}
-        <div data-testid={TEST_IDS.workspace.editor} className="col-span-12 lg:col-span-5 border-r border-white/5 min-h-0">
-          <CodeEditor language={language} value={code} onChange={setCode} activeLine={activeLine}/>
+        <div data-testid={TEST_IDS.workspace.editor} className="col-span-12 lg:col-span-5 border-r border-white/5 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0">
+            <CodeEditor language={language} value={code} onChange={setCode} activeLine={activeLine}/>
+          </div>
+
+          {/* Stdin Input panel — collapsible */}
+          <div className={`border-t border-white/5 bg-[#0E0E0E] transition-all ${stdinOpen ? "max-h-44" : "max-h-9"} overflow-hidden shrink-0`}>
+            <button
+              data-testid={TEST_IDS.workspace.stdinToggle}
+              onClick={() => setStdinOpen(o => !o)}
+              className="w-full h-9 flex items-center justify-between px-3 text-[11px] font-mono uppercase tracking-wider text-neutral-400 hover:text-neutral-200">
+              <span className="flex items-center gap-2">
+                <Terminal size={12}/> Input (stdin)
+                {readsStdin && !stdinValue.trim() && (
+                  <span className="ml-2 text-[10px] normal-case text-amber-400/90 tracking-normal">
+                    your code reads input — provide values here
+                  </span>
+                )}
+              </span>
+              {stdinOpen ? <ChevronDown size={12}/> : <ChevronUp size={12}/>}
+            </button>
+            {stdinOpen && (
+              <textarea
+                data-testid={TEST_IDS.workspace.stdinInput}
+                value={stdinValue}
+                onChange={(e) => setStdinValue(e.target.value)}
+                placeholder={"One value per line, e.g.\n12\n0 1 0 2 1 0 1 3 2 1 2 1"}
+                spellCheck={false}
+                className="w-full h-32 resize-none bg-transparent border-0 outline-none px-3 pb-2 font-mono text-xs text-neutral-200 placeholder:text-neutral-600"
+              />
+            )}
+          </div>
         </div>
 
         {/* Visualization */}

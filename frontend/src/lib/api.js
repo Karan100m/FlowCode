@@ -56,8 +56,8 @@ export async function getReplay(token) {
   return data;
 }
 
-export async function executeTrace({ language, code, demo }) {
-  const { data } = await api.post("/execute", { language, code, demo });
+export async function executeTrace({ language, code, demo, stdin }) {
+  const { data } = await api.post("/execute", { language, code, demo, stdin });
   return data;
 }
 

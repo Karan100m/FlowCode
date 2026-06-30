@@ -68,7 +68,27 @@ def _instrument(code: str) -> str:
 from cpp_flow_builder import build_cpp_flow_graph
 
 
-def trace_cpp(code: str, timeout: float = 6.0) -> Dict[str, Any]:
+_CIN_RE = re.compile(r"\b(std\s*::\s*)?cin\s*>>|scanf\s*\(|getline\s*\(\s*(std\s*::\s*)?cin")
+
+
+def _timeout_error(timeout: float, stdin: str, code: str) -> str:
+    """Compose a helpful timeout message — distinguishing 'needs stdin' from 'too slow'."""
+    reads_stdin = bool(_CIN_RE.search(code))
+    if reads_stdin and not (stdin or "").strip():
+        return (
+            f"Execution timed out after {timeout}s — your program reads input "
+            "(cin / scanf / getline) but no input was provided. Open the Input "
+            "panel below the editor and paste the values, then Run again."
+        )
+    if reads_stdin:
+        return (
+            f"Execution timed out after {timeout}s — your program may be waiting "
+            "for more input than was provided in the Input panel."
+        )
+    return f"Execution timed out after {timeout}s. Loop or recursion too deep?"
+
+
+def trace_cpp(code: str, timeout: float = 6.0, stdin: str = "") -> Dict[str, Any]:
     if not shutil.which("g++"):
         return {"language": "cpp", "code": code, "steps": [],
                 "error": "g++ not available on this server.", "truncated": False}
@@ -100,35 +120,35 @@ def trace_cpp(code: str, timeout: float = 6.0) -> Dict[str, Any]:
                     "truncated": False,
                 }
 
-        try:
-            run_proc = subprocess.run(
+        def _run_bin():
+            return subprocess.run(
                 [str(bin_path)],
+                input=stdin,
                 capture_output=True, text=True, timeout=timeout,
             )
+
+        try:
+            run_proc = _run_bin()
         except subprocess.TimeoutExpired:
-            # Instrumented binary is too slow (huge step-marker volume for tight loops).
-            # Retry the original (un-instrumented) program once with the same timeout
-            # so the user at least gets program output.
+            # Instrumented binary is too slow (huge step-marker volume for tight loops)
+            # OR program is waiting on more stdin than provided.
             if used_instrumentation:
                 vanilla = _compile(code)
                 if vanilla.returncode == 0:
                     try:
-                        run_proc = subprocess.run(
-                            [str(bin_path)],
-                            capture_output=True, text=True, timeout=timeout,
-                        )
+                        run_proc = _run_bin()
                         used_instrumentation = False
                     except subprocess.TimeoutExpired:
                         return {"language": "cpp", "code": code, "steps": [],
-                                "error": f"Execution timed out after {timeout}s (even uninstrumented).",
+                                "error": _timeout_error(timeout, stdin, code),
                                 "truncated": True, "flow_graph": build_cpp_flow_graph(code)}
                 else:
                     return {"language": "cpp", "code": code, "steps": [],
-                            "error": f"Execution timed out after {timeout}s.",
+                            "error": _timeout_error(timeout, stdin, code),
                             "truncated": True, "flow_graph": build_cpp_flow_graph(code)}
             else:
                 return {"language": "cpp", "code": code, "steps": [],
-                        "error": f"Execution timed out after {timeout}s.",
+                        "error": _timeout_error(timeout, stdin, code),
                         "truncated": True, "flow_graph": build_cpp_flow_graph(code)}
 
         stdout = run_proc.stdout

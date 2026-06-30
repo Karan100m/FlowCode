@@ -39,5 +39,7 @@ export const TEST_IDS = {
     shareBtn: "workspace-share-btn",
     shareDialog: "workspace-share-dialog",
     shareCopyBtn: "workspace-share-copy-btn",
+    stdinInput: "workspace-stdin-input",
+    stdinToggle: "workspace-stdin-toggle",
   },
 };
