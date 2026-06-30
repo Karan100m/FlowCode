@@ -48,3 +48,20 @@ Interactive code execution visualizer for coding-interview prep. Every line anim
 - P1: Java + JavaScript execution engines (use SpiderMonkey / Node for JS; ?Truffle for Java — investigate).
 - P1: Single-line C++ programs: insert step calls between same-line statements.
 - P2: Voice walkthrough, LeetCode problem-bank presets, team workspaces, freemium gating on AI Explain quota.
+
+
+## Phase 3 — Bug Fix (2026-02) — C++ Timeout Resilience
+- `cpp_tracer.py` lines 108-132: catch `subprocess.TimeoutExpired` on the instrumented binary and transparently recompile + rerun the **un-instrumented** original once. User now always gets program output even when stderr marker volume in tight loops blows the 6 s budget.
+- Verified end-to-end (testing_agent iteration 6, 16/16 pass):
+  - Trapping Rainwater two-pass: 42 steps, console "6", ~3.5 s.
+  - Trapping Rainwater O(n²) brute force: completes <15 s, console "6".
+  - `while(true){}`: returns within ~13 s with `error: "Execution timed out…"`, `truncated: true`, no hang.
+  - Broken syntax: clean `Compilation failed` error, no crash.
+  - Templated `Box<int>` snippet: falls back to vanilla, single synthetic step with output.
+- All other backend endpoints regression-verified (health, demos, auth gating, projects CRUD 401s, Claude streaming).
+
+## Backlog (after Phase 3)
+- P0: None outstanding.
+- P1: Autosave + version history; Embed mode; Java + JavaScript engines; React Flow pointer arrows.
+- P2: "Problem of the day" widget; voice walkthrough; LeetCode preset bank; AI Explain quota / freemium.
+- Open code-review note: bound worst-case C++ wall time tighter (vanilla retry could use `timeout/2`) and add 50 KB code-size cap on `/api/execute`.
