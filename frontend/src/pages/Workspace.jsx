@@ -11,7 +11,6 @@ import {
 import { toast } from "sonner";
 
 import CodeEditor from "@/components/CodeEditor";
-import FlowGraph from "@/components/FlowGraph";
 import VizCanvas from "@/components/VizCanvas";
 import MemoryView from "@/components/MemoryView";
 import ConsoleOutput from "@/components/ConsoleOutput";
@@ -209,13 +208,9 @@ export default function Workspace() {
           <CodeEditor language={language} value={code} onChange={setCode} activeLine={activeLine}/>
         </div>
 
-        {/* Cinematic flow graph (Python) or fallback panel (other langs) */}
+        {/* Visualization */}
         <div className="col-span-12 lg:col-span-4 border-r border-white/5 min-h-0">
-          {trace?.flow_graph?.length ? (
-            <FlowGraph flowGraph={trace.flow_graph} step={currentStep} prevLine={steps[stepIdx - 1]?.line}/>
-          ) : (
-            <VizCanvas step={currentStep}/>
-          )}
+          <VizCanvas step={currentStep}/>
         </div>
 
         {/* Right column: call stack + console */}
