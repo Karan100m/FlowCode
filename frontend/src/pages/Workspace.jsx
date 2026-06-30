@@ -46,7 +46,7 @@ export default function Workspace() {
   const [trace, setTrace] = useState(null);
   const [stepIdx, setStepIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(700);
+  const [speed, setSpeed] = useState(1400);
   const [running, setRunning] = useState(false);
   const timerRef = useRef(null);
 
