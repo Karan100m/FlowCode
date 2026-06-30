@@ -1,6 +1,7 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useState } from "react";
 import { TEST_IDS } from "@/lib/testIds";
+import ValueFlip from "@/components/ValueFlip";
 
 function VarCard({ v }) {
   return (
@@ -9,17 +10,10 @@ function VarCard({ v }) {
       className="rounded-md border border-white/10 bg-white/[0.03] px-3 py-2"
     >
       <div className="text-[10px] uppercase tracking-[0.18em] text-neutral-500">{v.scope || "global"}</div>
-      <div className="font-mono text-xs mt-0.5">
+      <div className="font-mono text-xs mt-0.5 flex items-baseline gap-1">
         <span className="text-amber-300">{v.name}</span>
-        <span className="text-neutral-500"> = </span>
-        <motion.span key={String(v.value)}
-          initial={{ backgroundColor: "rgba(250,204,21,0.25)" }}
-          animate={{ backgroundColor: "rgba(250,204,21,0)" }}
-          transition={{ duration: 0.8 }}
-          className="text-neutral-100 rounded px-1"
-        >
-          {String(v.value)}
-        </motion.span>
+        <span className="text-neutral-500">=</span>
+        <ValueFlip value={v.value} className="text-neutral-100"/>
       </div>
     </motion.div>
   );
@@ -42,13 +36,16 @@ function ArrayView({ arr }) {
           const isSwap = swap && (swap[0] === c.idx || swap[1] === c.idx);
           return (
             <motion.div key={c.id} layout layoutId={c.id}
-              animate={isSwap ? { y: [0, -14, 0] } : { y: 0 }}
-              transition={{ layout: { duration: 0.55, ease: [0.22, 1, 0.36, 1] }, duration: 0.55 }}
+              animate={isSwap ? { y: [0, -16, 0], scale: [1, 1.04, 1] } : { y: 0, scale: 1 }}
+              transition={{
+                layout: { type: "spring", stiffness: 280, damping: 26, mass: 0.6 },
+                duration: 0.55,
+              }}
               className={`min-w-10 h-10 px-2 grid place-items-center rounded-md font-mono text-sm border ${
                 isHL ? "border-amber-400 bg-amber-400/10 text-amber-200" :
                        "border-white/10 bg-white/[0.03] text-neutral-200"
               }`}
-            >{String(c.value)}</motion.div>
+            ><ValueFlip value={c.value}/></motion.div>
           );
         })}
       </div>
@@ -131,9 +128,18 @@ export default function VizCanvas({ step }) {
                       animate={{ strokeDashoffset: off }}
                       transition={{ duration: 0.35, ease: "easeOut" }}
                     />
+                    {/* traveling token: orbits the ring each time iteration advances */}
+                    <motion.circle
+                      key={`token-${loopToShow.current}`}
+                      r={4} fill="#FACC15"
+                      initial={{ rotate: 0 }}
+                      animate={{ rotate: 360 }}
+                      transition={{ duration: 0.9, ease: "easeInOut" }}
+                      style={{ originX: "40px", originY: "40px", cx: 40 + r, cy: 40 }}
+                    />
                   </svg>
                   <div className="absolute inset-0 grid place-items-center font-mono text-base text-amber-300 tabular-nums">
-                    {loopToShow.current}
+                    <ValueFlip value={loopToShow.current}/>
                   </div>
                 </div>
               );
