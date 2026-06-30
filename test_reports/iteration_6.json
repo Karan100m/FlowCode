@@ -1,0 +1,43 @@
+{
+  "summary": "Full backend regression for FlowCode AI — 16/16 pytest cases passed (100%). Verified health, demos list, demo lookup, Python tracer (bubble sort), all 5 C++ tracer scenarios including the new infinite-loop timeout fallback path, auth gating on /api/auth/me + all /api/projects verbs, and Claude Sonnet 4.5 streaming via /api/explain.",
+  "tested_scope": ["backend"],
+  "passed": [
+    "GET /api/ -> {app: 'FlowCode AI', ok: true}",
+    "GET /api/demos -> non-empty list incl. bubble_sort_py",
+    "POST /api/execute demo lookup -> bubble_sort_py returns multi-step trace",
+    "POST /api/execute python bubble sort -> steps>5, console contains sorted [1..8]",
+    "POST /api/execute cpp Trapping Rainwater (two-pass) -> error null, truncated false, steps>0, console '6', ~3.5s wall",
+    "POST /api/execute cpp Trapping Rainwater (O(n^2) brute) -> completes <15s, steps>0, console '6'",
+    "POST /api/execute cpp while(true){} -> returns within ~13s (NOT a hang); error contains 'timed out'; truncated=true; steps=[]",
+    "POST /api/execute cpp broken syntax -> error contains 'Compilation failed'; steps=[]",
+    "POST /api/execute cpp templated Box<int> -> falls back to vanilla; instrumented=false; single synthetic step; console '7'",
+    "GET /api/auth/me without cookie -> 401",
+    "GET/POST/PATCH/DELETE /api/projects[/{id}] without auth -> all 401 (5 parametrized cases)",
+    "POST /api/explain -> text/event-stream Content-Type, non-empty streamed body from Claude Sonnet 4.5"
+  ],
+  "failed": [],
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_flowcode_backend.py",
+    "/app/test_reports/pytest/iteration_6.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "cpp_tracer.trace_cpp: when vanilla _compile is invoked after a timeout, the recompile overwrites the same bin_path but the subsequent subprocess.run uses the SAME timeout value. For pathological infinite loops, the worst-case total wall time is timeout (instrumented run, 6s) + 15s (compile) + timeout (vanilla, 6s) ≈ 27s. The infinite-loop test still finished in <25s in practice, but consider reducing the vanilla-retry timeout (e.g. timeout/2) to bound worst-case latency more tightly.",
+    "server.execute(): no per-request validation that code length is bounded; a 1MB code payload would still flow into g++ / sys.settrace. Consider adding a size cap (e.g. 50KB) to harden against abuse.",
+    "Auth cookie is set with samesite='none' + secure=True only — fine in production HTTPS but ensure preview env never serves over HTTP, else cookie silently dropped.",
+    "Project create response uses .pop('_id', None) AFTER insert_one returned, but mongo motor will have mutated the doc in-place to include ObjectId. Currently handled correctly; just keep the find projection {'_id': 0} pattern in any new endpoints for consistency."
+  ],
+  "updated_files": [
+    "/app/backend/tests/__init__.py",
+    "/app/backend/tests/test_flowcode_backend.py"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "not_tested"},
+  "test_credentials": "N/A — only unauthenticated 401 paths exercised; real Google OAuth not testable per request guidance.",
+  "seed_data_creation": "None — no DB writes performed (all auth-gated POSTs returned 401 before reaching DB).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Reusable pytest suite at /app/backend/tests/test_flowcode_backend.py covers all backend regression including the C++ infinite-loop fallback. Suite runs in ~31s. To re-run: `python -m pytest /app/backend/tests/test_flowcode_backend.py -v --junitxml=/app/test_reports/pytest/iteration_N.xml`. Demo entries use field 'id' (not 'key'). C++ infinite loop completes in <25s server-side via the new vanilla fallback in cpp_tracer.py lines 108-132. /api/explain streams as text/event-stream from Claude Sonnet 4.5 — first byte arrives in ~1-2s; suite waits up to 45s.",
+  "rca of the issue": "Original 'execution timed out' on C++ Trapping Rainwater was caused by the instrumented binary writing one stderr marker per executed statement inside the inner loops (~thousands), pushing wall time past the 6s subprocess.run timeout. Fix in cpp_tracer.py (lines 108-132) catches TimeoutExpired on the instrumented binary, recompiles WITHOUT instrumentation, and reruns once — guaranteeing the user gets program output even when marker-emission is the bottleneck. Verified: two-pass version completes with 42 step markers in ~3.5s, brute force in <15s, and a true infinite loop is correctly reported as 'timed out' with truncated=true (steps=[])."
+}

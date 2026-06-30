@@ -106,9 +106,30 @@ def trace_cpp(code: str, timeout: float = 6.0) -> Dict[str, Any]:
                 capture_output=True, text=True, timeout=timeout,
             )
         except subprocess.TimeoutExpired:
-            return {"language": "cpp", "code": code, "steps": [],
-                    "error": f"Execution timed out after {timeout}s.",
-                    "truncated": True}
+            # Instrumented binary is too slow (huge step-marker volume for tight loops).
+            # Retry the original (un-instrumented) program once with the same timeout
+            # so the user at least gets program output.
+            if used_instrumentation:
+                vanilla = _compile(code)
+                if vanilla.returncode == 0:
+                    try:
+                        run_proc = subprocess.run(
+                            [str(bin_path)],
+                            capture_output=True, text=True, timeout=timeout,
+                        )
+                        used_instrumentation = False
+                    except subprocess.TimeoutExpired:
+                        return {"language": "cpp", "code": code, "steps": [],
+                                "error": f"Execution timed out after {timeout}s (even uninstrumented).",
+                                "truncated": True, "flow_graph": build_cpp_flow_graph(code)}
+                else:
+                    return {"language": "cpp", "code": code, "steps": [],
+                            "error": f"Execution timed out after {timeout}s.",
+                            "truncated": True, "flow_graph": build_cpp_flow_graph(code)}
+            else:
+                return {"language": "cpp", "code": code, "steps": [],
+                        "error": f"Execution timed out after {timeout}s.",
+                        "truncated": True, "flow_graph": build_cpp_flow_graph(code)}
 
         stdout = run_proc.stdout
         stderr = run_proc.stderr
