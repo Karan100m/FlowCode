@@ -6,6 +6,7 @@ import {
 import { TEST_IDS } from "@/lib/testIds";
 
 const SPEEDS = [
+  { v: 2800, l: "0.25x" },
   { v: 1400, l: "0.5x" },
   { v: 700,  l: "1x" },
   { v: 350,  l: "2x" },
