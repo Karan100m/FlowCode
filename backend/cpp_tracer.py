@@ -110,29 +110,29 @@ def trace_cpp(code: str, timeout: float = 6.0) -> Dict[str, Any]:
         stdout = run_proc.stdout
         stderr = run_proc.stderr
 
-        if not used_instrumentation:
-            # Fallback: produce a single synthetic step so the UI has something to play.
+        # Parse step markers from stderr in order.
+        step_lines = [int(m.group(1)) for m in re.finditer(r"<<FC:(\d+)>>", stderr)]
+
+        if not used_instrumentation or not step_lines:
+            # Either the instrumenter was bypassed, OR it compiled but produced
+            # no markers (single-line main, templates, macros, etc). Either way,
+            # at least return a single synthetic step with the program output.
             err = None
             if run_proc.returncode != 0:
                 err = f"Program exited with code {run_proc.returncode}."
-            note = "Instrumentation skipped (complex C++ constructs). Showing program output only."
-            steps = [{
-                "line": 1,
-                "variables": [],
-                "arrays": [],
-                "call_stack": [{"function": "<main>", "line": 1, "locals": {}}],
-                "console": stdout,
-                "recursion_depth": 0,
-                "note": note,
-            }]
+            note = ("Instrumentation skipped (complex C++ constructs). Showing program output only."
+                    if not used_instrumentation
+                    else "Instrumentation produced no markers — showing program output only.")
             return {
                 "language": "cpp", "title": "Your C++ code", "code": code,
-                "steps": steps, "error": err, "truncated": False,
-                "instrumented": False,
+                "steps": [{
+                    "line": 1, "variables": [], "arrays": [],
+                    "call_stack": [{"function": "<main>", "line": 1, "locals": {}}],
+                    "console": stdout, "recursion_depth": 0, "note": note,
+                }],
+                "error": err, "truncated": False, "instrumented": False,
             }
 
-        # Parse step markers from stderr in order.
-        step_lines = [int(m.group(1)) for m in re.finditer(r"<<FC:(\d+)>>", stderr)]
         steps: List[Dict[str, Any]] = []
 
         # We don't know exactly when each line printed which stdout slice; we
