@@ -51,7 +51,10 @@ export default function MemoryView({ step }) {
           )}
           <AnimatePresence initial={false}>
             {arrays.map((a) => {
-              const repr = `[${a.elements.join(", ")}]`;
+              const cells = a.elements.map((el, i) =>
+                el !== null && typeof el === "object" && "value" in el ? el.value : el
+              );
+              const repr = `[${cells.join(", ")}]`;
               const pointer = findPointer(frames, repr, a.name);
               return (
                 <motion.div key={a.name} layout
@@ -61,7 +64,7 @@ export default function MemoryView({ step }) {
                   <div className="flex items-center justify-between mb-1.5">
                     <div className="font-mono text-[11px] text-neutral-400">
                       <span className="text-amber-300">{a.name}</span>
-                      <span className="text-neutral-600"> · list[{a.elements.length}]</span>
+                      <span className="text-neutral-600"> · list[{cells.length}]</span>
                     </div>
                     {pointer && (
                       <div className="font-mono text-[10px] text-neutral-500">
@@ -70,7 +73,7 @@ export default function MemoryView({ step }) {
                     )}
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    {a.elements.map((el, i) => (
+                    {cells.map((el, i) => (
                       <motion.span key={`${a.name}-${i}-${el}`} layout
                         className="font-mono text-[11px] bg-white/[0.04] border border-white/10 rounded px-1.5 py-0.5 text-neutral-200">
                         {String(el)}

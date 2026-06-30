@@ -27,29 +27,33 @@ function VarCard({ v }) {
 function ArrayView({ arr }) {
   const highlights = new Set(arr.highlights || []);
   const swap = arr.swap || null;
+  const cells = arr.elements.map((el, idx) =>
+    el !== null && typeof el === "object" && "value" in el
+      ? { id: `${arr.name}-id-${el.id}`, value: el.value, idx }
+      : { id: `${arr.name}-pos-${idx}`, value: el, idx }
+  );
   return (
     <div>
       <div className="font-mono text-xs text-neutral-400 mb-2">{arr.name}</div>
       <div className="flex gap-1.5 flex-wrap">
-        {arr.elements.map((el, i) => {
-          const isHL = highlights.has(i);
-          const isSwap = swap && (swap[0] === i || swap[1] === i);
+        {cells.map((c) => {
+          const isHL = highlights.has(c.idx);
+          const isSwap = swap && (swap[0] === c.idx || swap[1] === c.idx);
           return (
-            <motion.div key={`${arr.name}-${i}`} layout
-              layoutId={`${arr.name}-cell-${i}`}
-              animate={isSwap ? { scale: [1, 1.08, 1] } : {}}
-              transition={{ duration: 0.4 }}
+            <motion.div key={c.id} layout layoutId={c.id}
+              animate={isSwap ? { y: [0, -14, 0] } : { y: 0 }}
+              transition={{ layout: { duration: 0.55, ease: [0.22, 1, 0.36, 1] }, duration: 0.55 }}
               className={`min-w-10 h-10 px-2 grid place-items-center rounded-md font-mono text-sm border ${
                 isHL ? "border-amber-400 bg-amber-400/10 text-amber-200" :
                        "border-white/10 bg-white/[0.03] text-neutral-200"
               }`}
-            >{String(el)}</motion.div>
+            >{String(c.value)}</motion.div>
           );
         })}
       </div>
-      {arr.elements.length > 0 && (
+      {cells.length > 0 && (
         <div className="flex gap-1.5 mt-1 flex-wrap">
-          {arr.elements.map((_, i) => (
+          {cells.map((_, i) => (
             <div key={i} className="min-w-10 text-center font-mono text-[10px] text-neutral-500">{i}</div>
           ))}
         </div>
@@ -69,7 +73,7 @@ export default function VizCanvas({ step }) {
   return (
     <div data-testid={TEST_IDS.workspace.viz} className="h-full overflow-auto p-6 space-y-6">
       {step.note && (
-        <div className="rounded-md border border-amber-400/30 bg-amber-400/[0.06] px-3 py-2 font-mono text-xs text-amber-200">
+        <div className="rounded-lg border border-amber-400/30 bg-amber-400/[0.06] px-4 py-3 font-mono text-sm text-amber-200 leading-relaxed">
           {step.note}
         </div>
       )}
@@ -98,14 +102,31 @@ export default function VizCanvas({ step }) {
       {step.loop && (
         <section>
           <div className="label-eyebrow mb-2">Loop</div>
-          <div className="rounded-md border border-white/10 bg-white/[0.03] p-3 font-mono text-xs">
-            <div>{step.loop.name}: <span className="text-amber-300">{step.loop.current}</span> / {step.loop.total - 1}</div>
-            <div className="mt-2 h-1.5 bg-white/5 rounded-full overflow-hidden">
-              <motion.div className="h-full bg-amber-400"
-                initial={false}
-                animate={{ width: `${Math.max(0, ((step.loop.current + 1) / step.loop.total) * 100)}%` }}
-                transition={{ duration: 0.3 }}
-              />
+          <div className="flex items-center gap-4">
+            {(() => {
+              const total = Math.max(1, step.loop.total);
+              const pct = Math.min(1, Math.max(0, (step.loop.current + 1) / total));
+              const r = 30, c = 2 * Math.PI * r, off = c * (1 - pct);
+              return (
+                <div className="relative size-[80px] shrink-0">
+                  <svg viewBox="0 0 80 80" className="size-full -rotate-90">
+                    <circle cx="40" cy="40" r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="6"/>
+                    <motion.circle cx="40" cy="40" r={r} fill="none"
+                      stroke="#FACC15" strokeWidth="6" strokeLinecap="round"
+                      strokeDasharray={c}
+                      animate={{ strokeDashoffset: off }}
+                      transition={{ duration: 0.35, ease: "easeOut" }}
+                    />
+                  </svg>
+                  <div className="absolute inset-0 grid place-items-center font-mono text-base text-amber-300 tabular-nums">
+                    {step.loop.current}
+                  </div>
+                </div>
+              );
+            })()}
+            <div className="font-mono text-xs text-neutral-400">
+              <div><span className="text-neutral-500">var</span> <span className="text-amber-300">{step.loop.name}</span></div>
+              <div className="mt-1"><span className="text-neutral-500">iter</span> {step.loop.current} / {Math.max(0, step.loop.total - 1)}</div>
             </div>
           </div>
         </section>

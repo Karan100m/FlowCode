@@ -106,12 +106,22 @@ DEMOS: Dict[str, Dict[str, Any]] = {
 
 def _bubble_steps() -> List[Dict[str, Any]]:
     arr = [5, 2, 4, 1, 3]
+    ids = list(range(len(arr)))  # stable identity per slot, travels with the value on swaps
     steps: List[Dict[str, Any]] = []
     n = len(arr)
+
+    def _arr_payload(work_list, highlights=None, swap=None):
+        return {
+            "name": "arr",
+            "elements": [{"id": ids[k], "value": work_list[k]} for k in range(len(work_list))],
+            "highlights": highlights or [],
+            **({"swap": swap} if swap else {}),
+        }
+
     steps.append({
         "line": 1,
         "variables": [{"name": "arr", "value": str(arr), "scope": "global", "kind": "list"}],
-        "arrays": [{"name": "arr", "elements": list(arr), "highlights": []}],
+        "arrays": [_arr_payload(arr)],
         "call_stack": [{"function": "<module>", "line": 1, "locals": {"arr": str(arr)}}],
         "console": "",
         "note": "Initialize input array.",
@@ -122,7 +132,7 @@ def _bubble_steps() -> List[Dict[str, Any]]:
             {"name": "arr", "value": str(arr), "scope": "global", "kind": "list"},
             {"name": "n", "value": str(n), "scope": "global"},
         ],
-        "arrays": [{"name": "arr", "elements": list(arr), "highlights": []}],
+        "arrays": [_arr_payload(arr)],
         "call_stack": [{"function": "<module>", "line": 2, "locals": {"arr": str(arr), "n": str(n)}}],
         "console": "",
         "note": "Cache array length.",
@@ -137,7 +147,7 @@ def _bubble_steps() -> List[Dict[str, Any]]:
                 {"name": "n", "value": str(n), "scope": "global"},
                 {"name": "i", "value": str(i), "scope": "for_i", "kind": "loop"},
             ],
-            "arrays": [{"name": "arr", "elements": list(work), "highlights": []}],
+            "arrays": [_arr_payload(work)],
             "call_stack": [{"function": "<module>", "line": 3, "locals": {"i": str(i), "n": str(n)}}],
             "loop": {"name": "i", "current": i, "total": n},
             "console": "",
@@ -151,7 +161,7 @@ def _bubble_steps() -> List[Dict[str, Any]]:
                     {"name": "i", "value": str(i), "scope": "for_i", "kind": "loop"},
                     {"name": "j", "value": str(j), "scope": "for_j", "kind": "loop"},
                 ],
-                "arrays": [{"name": "arr", "elements": list(work), "highlights": [j, j + 1]}],
+                "arrays": [_arr_payload(work, highlights=[j, j + 1])],
                 "call_stack": [{"function": "<module>", "line": 4, "locals": {"i": str(i), "j": str(j)}}],
                 "loop": {"name": "j", "current": j, "total": n - i - 1},
                 "pointers": [{"name": "j", "array": "arr", "to_index": j},
@@ -165,7 +175,7 @@ def _bubble_steps() -> List[Dict[str, Any]]:
                     {"name": "i", "value": str(i), "scope": "for_i"},
                     {"name": "j", "value": str(j), "scope": "for_j"},
                 ],
-                "arrays": [{"name": "arr", "elements": list(work), "highlights": [j, j + 1]}],
+                "arrays": [_arr_payload(work, highlights=[j, j + 1])],
                 "call_stack": [{"function": "<module>", "line": 5, "locals": {"i": str(i), "j": str(j)}}],
                 "pointers": [{"name": "j", "array": "arr", "to_index": j},
                              {"name": "j+1", "array": "arr", "to_index": j + 1}],
@@ -173,6 +183,7 @@ def _bubble_steps() -> List[Dict[str, Any]]:
             })
             if work[j] > work[j + 1]:
                 work[j], work[j + 1] = work[j + 1], work[j]
+                ids[j], ids[j + 1] = ids[j + 1], ids[j]
                 steps.append({
                     "line": 6,
                     "variables": [
@@ -180,15 +191,14 @@ def _bubble_steps() -> List[Dict[str, Any]]:
                         {"name": "i", "value": str(i), "scope": "for_i"},
                         {"name": "j", "value": str(j), "scope": "for_j"},
                     ],
-                    "arrays": [{"name": "arr", "elements": list(work),
-                                "highlights": [j, j + 1], "swap": [j, j + 1]}],
+                    "arrays": [_arr_payload(work, highlights=[j, j + 1], swap=[j, j + 1])],
                     "call_stack": [{"function": "<module>", "line": 6, "locals": {"i": str(i), "j": str(j)}}],
                     "note": f"Swap indices {j} and {j+1}.",
                 })
     steps.append({
         "line": 7,
         "variables": [{"name": "arr", "value": str(work), "scope": "global", "kind": "list"}],
-        "arrays": [{"name": "arr", "elements": list(work), "highlights": []}],
+        "arrays": [_arr_payload(work)],
         "call_stack": [{"function": "print", "line": 7, "locals": {"obj": str(work)}},
                        {"function": "<module>", "line": 7, "locals": {"arr": str(work)}}],
         "console": f"{work}\n",
