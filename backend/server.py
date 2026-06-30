@@ -1,73 +1,329 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Header, Cookie
+from fastapi.responses import StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
+import uuid
 import logging
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timezone, timedelta
+import httpx
 
+from traces import get_trace, list_demo_traces
 
+# Load env
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
+EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
+EMERGENT_AUTH_SESSION_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
+
+# Mongo
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
-
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+app = FastAPI(title="FlowCode AI")
+api = APIRouter(prefix="/api")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+# ---------- Models ----------
+class User(BaseModel):
+    user_id: str
+    email: str
+    name: str
+    picture: Optional[str] = None
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
+class Project(BaseModel):
+    project_id: str
+    user_id: str
+    name: str
+    language: str
+    code: str
+    created_at: str
+    updated_at: str
+
+
+class ProjectCreate(BaseModel):
+    name: str
+    language: str = "python"
+    code: str = ""
+
+
+class ProjectUpdate(BaseModel):
+    name: Optional[str] = None
+    language: Optional[str] = None
+    code: Optional[str] = None
+
+
+class ExecuteRequest(BaseModel):
+    language: Optional[str] = "python"
+    code: Optional[str] = ""
+    demo: Optional[str] = None  # demo key for pre-built traces
+
+
+class ExplainRequest(BaseModel):
+    language: str
+    code: str
+    line: int
+    line_text: str
+    context: Optional[str] = None
+
+
+# ---------- Auth helpers ----------
+async def get_current_user(
+    request: Request,
+    session_token: Optional[str] = Cookie(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> User:
+    token = session_token
+    if not token and authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    sess = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+    if not sess:
+        raise HTTPException(status_code=401, detail="Invalid session")
+
+    expires_at = sess["expires_at"]
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Session expired")
+
+    user_doc = await db.users.find_one({"user_id": sess["user_id"]}, {"_id": 0})
+    if not user_doc:
+        raise HTTPException(status_code=401, detail="User not found")
+    return User(**user_doc)
+
+
+# ---------- Auth endpoints ----------
+@api.post("/auth/session")
+async def auth_session(payload: Dict[str, Any], response: Response):
+    """Exchange Emergent session_id for an app session cookie."""
+    session_id = payload.get("session_id")
+    if not session_id:
+        raise HTTPException(status_code=400, detail="session_id required")
+
+    async with httpx.AsyncClient(timeout=15.0) as http:
+        r = await http.get(EMERGENT_AUTH_SESSION_URL, headers={"X-Session-ID": session_id})
+    if r.status_code != 200:
+        raise HTTPException(status_code=401, detail="Invalid OAuth session")
+
+    data = r.json()
+    email = data["email"]
+    name = data.get("name", email.split("@")[0])
+    picture = data.get("picture")
+    session_token = data["session_token"]
+
+    # upsert user by email
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing:
+        user_id = existing["user_id"]
+        await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"name": name, "picture": picture}},
+        )
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one({
+            "user_id": user_id,
+            "email": email,
+            "name": name,
+            "picture": picture,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    await db.user_sessions.insert_one({
+        "user_id": user_id,
+        "session_token": session_token,
+        "expires_at": expires_at.isoformat(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    response.set_cookie(
+        key="session_token",
+        value=session_token,
+        max_age=7 * 24 * 60 * 60,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        path="/",
+    )
+    return {
+        "user": {"user_id": user_id, "email": email, "name": name, "picture": picture}
+    }
+
+
+@api.get("/auth/me")
+async def auth_me(request: Request,
+                  session_token: Optional[str] = Cookie(default=None),
+                  authorization: Optional[str] = Header(default=None)):
+    user = await get_current_user(request, session_token, authorization)
+    return user
+
+
+@api.post("/auth/logout")
+async def auth_logout(response: Response,
+                      session_token: Optional[str] = Cookie(default=None),
+                      authorization: Optional[str] = Header(default=None)):
+    token = session_token
+    if not token and authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+    if token:
+        await db.user_sessions.delete_one({"session_token": token})
+    response.delete_cookie("session_token", path="/")
+    return {"ok": True}
+
+
+# ---------- Projects ----------
+@api.get("/projects")
+async def list_projects(request: Request,
+                        session_token: Optional[str] = Cookie(default=None),
+                        authorization: Optional[str] = Header(default=None)):
+    user = await get_current_user(request, session_token, authorization)
+    docs = await db.projects.find({"user_id": user.user_id}, {"_id": 0}).sort("updated_at", -1).to_list(200)
+    return docs
+
+
+@api.post("/projects")
+async def create_project(payload: ProjectCreate, request: Request,
+                         session_token: Optional[str] = Cookie(default=None),
+                         authorization: Optional[str] = Header(default=None)):
+    user = await get_current_user(request, session_token, authorization)
+    now = datetime.now(timezone.utc).isoformat()
+    proj = {
+        "project_id": f"proj_{uuid.uuid4().hex[:12]}",
+        "user_id": user.user_id,
+        "name": payload.name,
+        "language": payload.language,
+        "code": payload.code,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.projects.insert_one(proj)
+    proj.pop("_id", None)
+    return proj
+
+
+@api.get("/projects/{project_id}")
+async def get_project(project_id: str, request: Request,
+                      session_token: Optional[str] = Cookie(default=None),
+                      authorization: Optional[str] = Header(default=None)):
+    user = await get_current_user(request, session_token, authorization)
+    doc = await db.projects.find_one({"project_id": project_id, "user_id": user.user_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return doc
+
+
+@api.patch("/projects/{project_id}")
+async def update_project(project_id: str, payload: ProjectUpdate, request: Request,
+                         session_token: Optional[str] = Cookie(default=None),
+                         authorization: Optional[str] = Header(default=None)):
+    user = await get_current_user(request, session_token, authorization)
+    update = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if not update:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    update["updated_at"] = datetime.now(timezone.utc).isoformat()
+    res = await db.projects.update_one(
+        {"project_id": project_id, "user_id": user.user_id},
+        {"$set": update},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Project not found")
+    doc = await db.projects.find_one({"project_id": project_id}, {"_id": 0})
+    return doc
+
+
+@api.delete("/projects/{project_id}")
+async def delete_project(project_id: str, request: Request,
+                         session_token: Optional[str] = Cookie(default=None),
+                         authorization: Optional[str] = Header(default=None)):
+    user = await get_current_user(request, session_token, authorization)
+    res = await db.projects.delete_one({"project_id": project_id, "user_id": user.user_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"ok": True}
+
+
+# ---------- Execution traces ----------
+@api.get("/demos")
+async def get_demos():
+    return list_demo_traces()
+
+
+@api.post("/execute")
+async def execute(payload: ExecuteRequest):
+    """Phase-1 execution: returns a hand-crafted trace. Real parser plugs in here later."""
+    trace = get_trace(payload.demo or "auto", payload.language or "python", payload.code or "")
+    return trace
+
+
+# ---------- Explain via Claude Sonnet 4.5 ----------
+@api.post("/explain")
+async def explain_line(payload: ExplainRequest):
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(status_code=500, detail="LLM key missing")
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage  # local import
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"emergentintegrations not available: {e}")
+
+    system = (
+        "You are FlowCode AI's line-by-line code explainer for interview-prep beginners. "
+        "Given a single line from a snippet, output a tight markdown answer with these sections:\n"
+        "**What it does** (1-2 sentences)\n"
+        "**Why it runs now** (control flow reason)\n"
+        "**Complexity impact** (e.g. O(1), O(n), 'inside a loop -> multiplies outer cost')\n"
+        "**Common mistakes** (1-3 bullets)\n"
+        "Be concise. No fluff. Plain markdown only."
+    )
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"explain_{uuid.uuid4().hex[:8]}",
+        system_message=system,
+    ).with_model("anthropic", "claude-sonnet-4-5-20250929")
+
+    user_text = (
+        f"Language: {payload.language}\n"
+        f"Line {payload.line}: `{payload.line_text}`\n"
+        f"Full snippet:\n```\n{payload.code}\n```"
+    )
+
+    async def gen():
+        try:
+            from emergentintegrations.llm.chat import TextDelta, StreamDone
+            async for ev in chat.stream_message(UserMessage(text=user_text)):
+                if isinstance(ev, TextDelta):
+                    yield ev.content
+                elif isinstance(ev, StreamDone):
+                    break
+        except Exception as exc:
+            yield f"\n\n_Error: {exc}_"
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# ---------- Health ----------
+@api.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"app": "FlowCode AI", "ok": True}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
-
-# Include the router in the main app
-app.include_router(api_router)
+app.include_router(api)
 
 app.add_middleware(
     CORSMiddleware,
@@ -77,12 +333,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
