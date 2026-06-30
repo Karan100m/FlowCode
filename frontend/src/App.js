@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import Landing from "@/pages/Landing";
 import Dashboard from "@/pages/Dashboard";
 import Workspace from "@/pages/Workspace";
+import Replay from "@/pages/Replay";
 import { exchangeSession } from "@/lib/api";
 import { Toaster } from "@/components/ui/sonner";
 import { TEST_IDS } from "@/lib/testIds";
@@ -65,6 +66,7 @@ function AppRouter() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
+      <Route path="/replay/:token" element={<Replay />} />
       <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
       <Route path="/workspace/:projectId" element={<ProtectedRoute><Workspace /></ProtectedRoute>} />
       <Route path="/workspace" element={<ProtectedRoute><Workspace /></ProtectedRoute>} />

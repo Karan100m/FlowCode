@@ -13,6 +13,8 @@ from datetime import datetime, timezone, timedelta
 import httpx
 
 from traces import get_trace, list_demo_traces
+from python_tracer import trace_python
+from cpp_tracer import trace_cpp
 
 # Load env
 ROOT_DIR = Path(__file__).parent
@@ -255,6 +257,36 @@ async def delete_project(project_id: str, request: Request,
     return {"ok": True}
 
 
+@api.post("/projects/{project_id}/share")
+async def share_project(project_id: str, request: Request,
+                        session_token: Optional[str] = Cookie(default=None),
+                        authorization: Optional[str] = Header(default=None)):
+    user = await get_current_user(request, session_token, authorization)
+    doc = await db.projects.find_one({"project_id": project_id, "user_id": user.user_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Project not found")
+    token = doc.get("share_token") or f"shr_{uuid.uuid4().hex[:14]}"
+    await db.projects.update_one(
+        {"project_id": project_id},
+        {"$set": {"share_token": token,
+                  "updated_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    return {"share_token": token}
+
+
+@api.get("/replay/{share_token}")
+async def replay(share_token: str):
+    doc = await db.projects.find_one({"share_token": share_token}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Shared project not found")
+    return {
+        "name": doc.get("name"),
+        "language": doc.get("language"),
+        "code": doc.get("code"),
+        "owner_name": None,  # privacy: don't expose owner
+    }
+
+
 # ---------- Execution traces ----------
 @api.get("/demos")
 async def get_demos():
@@ -263,9 +295,20 @@ async def get_demos():
 
 @api.post("/execute")
 async def execute(payload: ExecuteRequest):
-    """Phase-1 execution: returns a hand-crafted trace. Real parser plugs in here later."""
-    trace = get_trace(payload.demo or "auto", payload.language or "python", payload.code or "")
-    return trace
+    """Phase-2 execution.
+    - If `demo` matches a known key, return the pre-built demo trace.
+    - If language == 'python' and code is non-empty, run it through the real sys.settrace tracer.
+    - Otherwise, fall back to demo trace by language.
+    """
+    if payload.demo:
+        return get_trace(payload.demo, payload.language or "python", payload.code or "")
+    code = (payload.code or "").strip()
+    lang = (payload.language or "python").lower()
+    if lang == "python" and code:
+        return trace_python(payload.code or "")
+    if lang == "cpp" and code:
+        return trace_cpp(payload.code or "")
+    return get_trace("auto", lang, payload.code or "")
 
 
 # ---------- Explain via Claude Sonnet 4.5 ----------

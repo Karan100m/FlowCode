@@ -46,6 +46,16 @@ export async function deleteProject(id) {
   await api.delete(`/projects/${id}`);
 }
 
+export async function shareProject(id) {
+  const { data } = await api.post(`/projects/${id}/share`);
+  return data;
+}
+
+export async function getReplay(token) {
+  const { data } = await api.get(`/replay/${token}`);
+  return data;
+}
+
 export async function executeTrace({ language, code, demo }) {
   const { data } = await api.post("/execute", { language, code, demo });
   return data;

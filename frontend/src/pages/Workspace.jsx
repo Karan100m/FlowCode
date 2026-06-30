@@ -9,13 +9,13 @@ import { toast } from "sonner";
 
 import CodeEditor from "@/components/CodeEditor";
 import VizCanvas from "@/components/VizCanvas";
-import CallStack from "@/components/CallStack";
+import MemoryView from "@/components/MemoryView";
 import ConsoleOutput from "@/components/ConsoleOutput";
 import Controls from "@/components/Controls";
 import Timeline from "@/components/Timeline";
 import ExplainDialog from "@/components/ExplainDialog";
 import { TEST_IDS } from "@/lib/testIds";
-import { executeTrace, getProject, updateProject, listDemos } from "@/lib/api";
+import { executeTrace, getProject, updateProject, listDemos, shareProject } from "@/lib/api";
 
 const LANGS = [
   { id: "python", label: "Python", active: true },
@@ -48,6 +48,9 @@ export default function Workspace() {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1400);
   const [running, setRunning] = useState(false);
+  const [shareUrl, setShareUrl] = useState("");
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
   const timerRef = useRef(null);
 
   const steps = trace?.steps || [];
@@ -94,11 +97,22 @@ export default function Workspace() {
     setRunning(true);
     try {
       const t = await executeTrace({ language, code, demo: selectedDemo || undefined });
-      setTrace(t); setStepIdx(0); setPlaying(true);
-      if (!selectedDemo) toast.success("Loaded trace");
+      setTrace(t); setStepIdx(0);
+      if (t.error) { toast.error(t.error.split("\n")[0].slice(0, 120)); setPlaying(false); }
+      else { setPlaying(true); if (!selectedDemo) toast.success(`Traced ${t.steps?.length || 0} steps`); }
     } catch (e) {
       toast.error("Run failed");
     } finally { setRunning(false); }
+  };
+
+  const onShare = async () => {
+    if (!projectId) { toast.message("Save the project first"); return; }
+    try {
+      await updateProject(projectId, { name: projectName, language, code });
+      const { share_token } = await shareProject(projectId);
+      const url = `${window.location.origin}/replay/${share_token}`;
+      setShareUrl(url); setShareCopied(false); setShareOpen(true);
+    } catch { toast.error("Couldn't create share link"); }
   };
 
   const save = async () => {
@@ -165,6 +179,12 @@ export default function Workspace() {
         <div className="ml-auto flex items-center gap-2">
           {currentStep && <ExplainDialog language={language} code={code} currentLine={activeLine || 1}/>}
           {projectId && (
+            <Button data-testid={TEST_IDS.workspace.shareBtn} onClick={onShare} variant="ghost"
+              className="text-neutral-300 hover:text-white hover:bg-white/5 h-9 px-3 border border-white/10 rounded-md">
+              <Share2 size={14}/><span className="ml-1.5 hidden sm:inline">Share</span>
+            </Button>
+          )}
+          {projectId && (
             <Button onClick={save} variant="ghost" disabled={saving} className="text-neutral-300 hover:text-white hover:bg-white/5 h-9 px-3 border border-white/10 rounded-md">
               {saving ? <Loader2 size={14} className="animate-spin"/> : <Save size={14}/>}
               <span className="ml-1.5">Save</span>
@@ -193,7 +213,7 @@ export default function Workspace() {
         {/* Right column: call stack + console */}
         <div data-testid={TEST_IDS.workspace.memory} className="col-span-12 lg:col-span-3 grid grid-rows-2 min-h-0">
           <div className="border-b border-white/5 min-h-0">
-            <CallStack step={currentStep}/>
+            <MemoryView step={currentStep}/>
           </div>
           <div className="min-h-0">
             <ConsoleOutput output={consoleText}/>
@@ -218,6 +238,23 @@ export default function Workspace() {
           line {activeLine || "—"}
         </div>
       </footer>
+
+      <Dialog open={shareOpen} onOpenChange={setShareOpen}>
+        <DialogContent data-testid={TEST_IDS.workspace.shareDialog} className="bg-[#141414] border-white/10 text-neutral-100">
+          <DialogHeader><DialogTitle className="font-display tracking-tight">Share replay link</DialogTitle></DialogHeader>
+          <p className="text-sm text-neutral-400">
+            Anyone with this link can open a read-only replay of your trace. Save again to update.
+          </p>
+          <div className="flex items-center gap-2">
+            <input readOnly value={shareUrl} className="flex-1 bg-white/[0.04] border border-white/10 rounded-md px-3 py-2 font-mono text-xs text-neutral-200"/>
+            <Button data-testid={TEST_IDS.workspace.shareCopyBtn}
+              onClick={async () => { await navigator.clipboard.writeText(shareUrl); setShareCopied(true); toast.success("Link copied"); }}
+              className="bg-amber-400 hover:bg-amber-300 text-black rounded-md">
+              {shareCopied ? <Check size={14}/> : <Copy size={14}/>}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

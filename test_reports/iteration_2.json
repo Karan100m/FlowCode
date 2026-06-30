@@ -1,0 +1,39 @@
+{
+  "summary": "Backend Python tracer, share flow, demos, and public /replay/:token route are all working. Two HIGH-priority bugs found: (1) Workspace.jsx crashes with 'ReferenceError: Share2 is not defined' — Share2 icon used but not imported from lucide-react, breaking the entire authenticated workspace UI. (2) C++ tracer instruments code incorrectly, inserting __fc_step__(...) calls at global scope after the closing brace of main(), causing every valid C++ program to fail with a compilation error.",
+  "tested_scope": ["backend", "frontend", "auth", "integration"],
+  "passed": [
+    "POST /api/execute (python bubble sort): 17 steps, error=null, final console '[1, 2, 3]'",
+    "POST /api/execute (python 'def x(:'): steps=[], error contains 'SyntaxError'",
+    "POST /api/execute (while True: pass): steps=[], error 'Execution timed out after 6.0s'",
+    "POST /api/execute (cpp broken code): steps=[], error starts with 'Compilation failed:'",
+    "POST /api/execute (demo bubble_sort_py): 35 steps, error=null",
+    "Auth seed flow via mongosh -> /api/auth/me returns user",
+    "POST /api/projects creates project (proj_1e9f6a303271)",
+    "POST /api/projects/{id}/share returns share_token shr_*",
+    "Public GET /api/replay/{token} returns {name, language, code} (no auth)",
+    "Public GET /api/replay/<bogus> returns HTTP 404",
+    "Public /replay/:token frontend route renders code, READ-ONLY badge, STACK + HEAP sections, auto-plays steps, shows console '1'"
+  ],
+  "failed": [
+    {
+      "area": "frontend/Workspace",
+      "issue": "Workspace page crashes immediately with 'ReferenceError: Share2 is not defined'. Share2 is used at /app/frontend/src/pages/Workspace.jsx:184 inside the Share button, but the import on line 3 only includes { Play, ArrowLeft, Save, Loader2 } from 'lucide-react' — Share2 is missing. This blocks ALL authenticated workspace testing: cannot edit code, cannot click Run, cannot open Share dialog, cannot verify Stack/Heap memory panel split for user-generated runs.",
+      "evidence": "React error overlay screenshot 'Uncaught runtime errors: ERROR — Share2 is not defined ReferenceError: Share2 is not defined at Workspace (.../bundle.js:7065:98)'. grep on Workspace.jsx confirms Share2 used but absent from lucide-react import.",
+      "priority": "HIGH"
+    },
+    {
+      "area": "backend/cpp_tracer",
+      "issue": "C++ instrumentation is malformed for valid programs. Submitting the spec's valid C++ bubble-sum program returns error 'Compilation failed: main.cpp:11:12: error: expected constructor, destructor, or type conversion before \u2018(\u2019 token — __fc_step__(3);' — i.e. an instrumentation call is being inserted at global scope (after main's closing brace). Every valid C++ program will therefore fail to compile, so steps>0 and final console '15' cannot be achieved.",
+      "evidence": "curl POST /api/execute language=cpp with the spec's exact code returns error containing 'Compilation failed' and the offending instrumented line is at column 12 of line 11 (global scope).",
+      "priority": "HIGH"
+    }
+  ],
+  "action_items": [
+    "Add Share2 to the lucide-react import in /app/frontend/src/pages/Workspace.jsx (line 3): import { Play, ArrowLeft, Save, Loader2, Share2 } from 'lucide-react'.",
+    "Fix /app/backend/cpp_tracer.py source-level instrumentation so __fc_step__(N); calls are only emitted inside function bodies (and not after the final closing brace of main / at global scope). Likely a brace-depth tracking bug.",
+    "After both fixes, re-test: (a) full workspace flow (edit -> Run -> Stack/Heap panels show user's arr/i/j; Share button -> dialog -> copy URL -> open in fresh tab plays automatically), (b) cpp execute with the spec snippet expecting final console '15'."
+  ],
+  "success_rate": {"backend": "86% (6/7 — cpp valid fails)", "frontend": "33% (public /replay works; authenticated Workspace crashes on load; share-dialog flow unreachable)"},
+  "retest_needed": true,
+  "full_testing_deferred": true
+}

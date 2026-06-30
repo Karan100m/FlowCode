@@ -36,5 +36,8 @@ export const TEST_IDS = {
     callStack: "workspace-callstack",
     demoSelect: "workspace-demo-select",
     backBtn: "workspace-back-btn",
+    shareBtn: "workspace-share-btn",
+    shareDialog: "workspace-share-dialog",
+    shareCopyBtn: "workspace-share-copy-btn",
   },
 };
