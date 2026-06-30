@@ -1,0 +1,103 @@
+{
+  "theme": "Dark",
+  "archetype": "4 (Swiss & High-Contrast)",
+  "vibe": "Polished, modern, IDE-inspired, Linear/Vercel aesthetic.",
+  "colors": {
+    "background": {
+      "base": "#0A0A0A",
+      "surface": "#141414",
+      "surface_elevated": "#1E1E1E"
+    },
+    "text": {
+      "primary": "#F5F5F5",
+      "secondary": "#A3A3A3",
+      "tertiary": "#737373"
+    },
+    "borders": {
+      "default": "rgba(255,255,255,0.08)",
+      "hover": "rgba(255,255,255,0.15)",
+      "active": "rgba(255,255,255,0.25)"
+    },
+    "accents": {
+      "primary": "#FACC15",
+      "primary_hover": "#EAB308",
+      "active_line": "rgba(250,204,21,0.15)",
+      "active_line_border": "#FACC15",
+      "success": "#34D399",
+      "error": "#F87171"
+    }
+  },
+  "typography": {
+    "headings": {
+      "family": "Cabinet Grotesk, sans-serif",
+      "weight": "font-bold to font-black",
+      "tracking": "tracking-tight to tracking-tighter"
+    },
+    "body": {
+      "family": "IBM Plex Sans, sans-serif",
+      "weight": "font-normal"
+    },
+    "mono": {
+      "family": "JetBrains Mono, monospace",
+      "weight": "font-medium"
+    },
+    "rules": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl tracking-tighter",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl tracking-tight",
+      "labels": "text-xs uppercase tracking-[0.2em] text-neutral-400"
+    }
+  },
+  "layout_and_spacing": {
+    "grid_system": "Bento Grid (Control Room Mode for Dashboard)",
+    "spacing_scale": "Generous spacing. p-1, p-2, p-4, p-6, p-8, p-12",
+    "surface_strategy": "The 'Tracing Beam' / Grid Borders for dashboard. Glassmorphism for floating toolbars.",
+    "border_radius": "rounded-lg to rounded-xl for main panels, max 12px for bento cards."
+  },
+  "components": {
+    "buttons": {
+      "primary": "bg-white text-black hover:bg-neutral-200 font-medium rounded-md px-4 py-2 transition-colors",
+      "secondary": "bg-white/5 border border-white/10 text-white hover:bg-white/10 rounded-md px-4 py-2 transition-colors",
+      "icon": "text-neutral-400 hover:text-white transition-colors"
+    },
+    "monaco_editor": {
+      "theme": "vs-dark customized to match #0A0A0A bg",
+      "active_line": "Highlighted with subtle yellow tint (rgba(250,204,21,0.1)) and solid left border."
+    },
+    "visualization_canvas": {
+      "variables": "Rendered as bento cards with JetBrains Mono. Array swaps animated via Framer Motion layoutId.",
+      "pointers": "Yellow SVG arrows tracing connections."
+    },
+    "memory_view": {
+      "style": "Technical grid. Stack frames as stacked divs with white/5 bg and white/10 border."
+    },
+    "timeline_scrubber": {
+      "style": "Floating glassmorphism bar at bottom (backdrop-blur-xl bg-black/60 border border-white/10) with play/pause icons (lucide-react)."
+    },
+    "testing": "All interactive elements MUST have data-testid attributes (e.g. data-testid='play-button')."
+  },
+  "motion": {
+    "framer_motion": "Used for array swap animations, layout transitions in memory stack.",
+    "hover_states": "Micro-interactions: -translate-y-[1px], shadow-lg, border color brightens."
+  },
+  "images": [
+    {
+      "category": "hero_background",
+      "url": "https://images.pexels.com/photos/7505924/pexels-photo-7505924.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Abstract dark rippling texture for landing page background, set to 20% opacity."
+    },
+    {
+      "category": "geometric_logo",
+      "url": "https://images.pexels.com/photos/33682109/pexels-photo-33682109.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Sponsor or project logo inspiration"
+    }
+  ],
+  "instructions_to_main_agent": [
+    "Build a custom HTML/Tailwind structure for the landing page with absolute precision and dark-mode default.",
+    "Do NOT use standard Shadcn cards for the main IDE layout; use raw flex/grid with precise border-white/10 dividers.",
+    "Implement the 'One Neon Accent' rule: Keep the UI monochromatic grayscale and use Amber/Yellow ONLY for the execution line, active pointers, and primary run buttons.",
+    "Ensure Monaco Editor's background is transparent or strictly matches #0A0A0A.",
+    "Add 'data-testid' to all buttons, input fields, and visualization nodes.",
+    "Write React code in .js / .jsx files instead of .tsx as per the critical rules.",
+    "Dependencies to add: framer-motion, lucide-react, reactflow, @monaco-editor/react."
+  ]
+}
