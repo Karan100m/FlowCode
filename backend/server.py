@@ -302,6 +302,11 @@ async def execute(payload: ExecuteRequest):
     - If language == 'python' and code is non-empty, run it through the real sys.settrace tracer.
     - Otherwise, fall back to demo trace by language.
     """
+    logger.info(
+        "execute lang=%s demo=%s code_len=%d stdin_len=%d stdin_preview=%r",
+        payload.language, payload.demo, len(payload.code or ""),
+        len(payload.stdin or ""), (payload.stdin or "")[:80],
+    )
     if payload.demo:
         trace = get_trace(payload.demo, payload.language or "python", payload.code or "")
         # Attach flow graph for python demos so the cinematic engine has nodes to render
