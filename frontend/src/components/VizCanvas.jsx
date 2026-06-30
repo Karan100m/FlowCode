@@ -115,19 +115,29 @@ export default function VizCanvas({ step }) {
           <div className="label-eyebrow mb-2">Loop</div>
           <div className="flex items-center gap-4">
             {(() => {
-              const total = Math.max(1, loopToShow.total);
-              const pct = Math.min(1, Math.max(0, (loopToShow.current + 1) / total));
+              const known = loopToShow.total > 0;
+              const total = known ? loopToShow.total : Math.max(1, loopToShow.current + 1);
+              const pct = known ? Math.min(1, Math.max(0, (loopToShow.current + 1) / total)) : 0;
               const r = 30, c = 2 * Math.PI * r, off = c * (1 - pct);
               return (
                 <div className="relative size-[80px] shrink-0">
                   <svg viewBox="0 0 80 80" className="size-full -rotate-90">
                     <circle cx="40" cy="40" r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="6"/>
-                    <motion.circle cx="40" cy="40" r={r} fill="none"
-                      stroke="#FACC15" strokeWidth="6" strokeLinecap="round"
-                      strokeDasharray={c}
-                      animate={{ strokeDashoffset: off }}
-                      transition={{ duration: 0.35, ease: "easeOut" }}
-                    />
+                    {known ? (
+                      <motion.circle cx="40" cy="40" r={r} fill="none"
+                        stroke="#FACC15" strokeWidth="6" strokeLinecap="round"
+                        strokeDasharray={c}
+                        animate={{ strokeDashoffset: off }}
+                        transition={{ duration: 0.35, ease: "easeOut" }}
+                      />
+                    ) : (
+                      <motion.circle cx="40" cy="40" r={r} fill="none"
+                        stroke="#FACC15" strokeWidth="6" strokeLinecap="round"
+                        strokeDasharray={`${c * 0.25} ${c}`}
+                        animate={{ strokeDashoffset: [0, -c] }}
+                        transition={{ duration: 1.6, repeat: Infinity, ease: "linear" }}
+                      />
+                    )}
                     {/* traveling token: orbits the ring each time iteration advances */}
                     <motion.circle
                       key={`token-${loopToShow.current}`}
@@ -145,8 +155,13 @@ export default function VizCanvas({ step }) {
               );
             })()}
             <div className="font-mono text-xs text-neutral-400">
-              <div><span className="text-neutral-500">var</span> <span className="text-amber-300">{loopToShow.name}</span></div>
-              <div className="mt-1"><span className="text-neutral-500">iter</span> {loopToShow.current} / {Math.max(0, loopToShow.total - 1)}</div>
+              <div className="truncate max-w-[180px]" title={loopToShow.name}>
+                <span className="text-neutral-500">cond</span> <span className="text-amber-300">{loopToShow.name}</span>
+              </div>
+              <div className="mt-1">
+                <span className="text-neutral-500">iter</span> {loopToShow.current}
+                {loopToShow.total > 0 && <> / {Math.max(0, loopToShow.total - 1)}</>}
+              </div>
             </div>
           </div>
         </section>

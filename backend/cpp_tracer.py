@@ -30,8 +30,25 @@ from typing import Any, Dict, List, Tuple
 HEADER = r"""
 #include <cstdio>
 #include <vector>
+struct __FcLoopFrame { const char* name; long long iter; long long total; };
+static __FcLoopFrame __fc_lstack[16];
+static int __fc_lstop = -1;
+
+extern "C" void __fc_loop_enter(const char* name, long long total) {
+    if (__fc_lstop < 15) { __fc_lstack[++__fc_lstop] = {name, 0, total}; }
+}
+extern "C" void __fc_loop_iter() {
+    if (__fc_lstop >= 0) __fc_lstack[__fc_lstop].iter++;
+}
+extern "C" void __fc_loop_exit() {
+    if (__fc_lstop >= 0) __fc_lstop--;
+}
 extern "C" void __fc_step__(int line) {
     fprintf(stderr, "<<FC:%d>>", line);
+    if (__fc_lstop >= 0) {
+        const auto& L = __fc_lstack[__fc_lstop];
+        fprintf(stderr, "<<FL:%s|%lld|%lld>>", L.name, L.iter, L.total);
+    }
 }
 extern "C" void __fc_int__(const char* name, long long v) {
     fprintf(stderr, "<<FV:%s=%lld>>", name, v);
@@ -61,6 +78,11 @@ _INT_LINE_RE = re.compile(r"^\s*int\s+([^;]+);\s*$")
 _VEC_LINE_RE = re.compile(r"^\s*(?:std::)?vector\s*<\s*int\s*>\s*([^;]+);\s*$")
 # Same but allowing initializer: `vector<int> v(n);` or `vector<int> v = {...};`
 _VEC_INIT_RE = re.compile(r"^\s*(?:std::)?vector\s*<\s*int\s*>\s*(\w+)\s*(?:[=({])")
+
+# Loop headers ending with `{` on the same line.
+_LOOP_FOR_RE   = re.compile(r"^\s*for\s*\(([^;]*);([^;]*);([^)]*)\)\s*\{\s*$")
+_LOOP_WHILE_RE = re.compile(r"^\s*while\s*\(([^)]*)\)\s*\{\s*$")
+_LOOP_DO_RE    = re.compile(r"^\s*do\s*\{\s*$")
 
 _RESERVED = {"const", "static", "unsigned", "signed", "long", "short", "auto", "register"}
 
@@ -141,11 +163,54 @@ def _snapshot_call(in_scope: List[Tuple[str, str, int]]) -> str:
     return " ".join(parts)
 
 
+def _parse_loop_header(stripped: str, line_no: int) -> Tuple[str, str, str] | None:
+    """If `stripped` is a loop header ending with `{`, return (loop_name, total_expr, kind).
+
+    - for(int i=0; i<n; i++) {  → ("i",   "(long long)(n)",   "for")
+    - while(left<right) {       → ("loop@L", "-1LL",           "while")
+    - do {                       → ("loop@L", "-1LL",           "do")
+    """
+    m = _LOOP_FOR_RE.match(stripped)
+    if m:
+        init, cond, _step = m.group(1), m.group(2), m.group(3)
+        nm_match = re.search(r"\b(?:int\s+)?(\w+)\s*=", init)
+        name = nm_match.group(1) if nm_match else f"loop@{line_no}"
+        # Try to extract loop total from `cond` like `i < n` or `i <= n`.
+        cond_clean = cond.strip()
+        total_expr = "-1LL"
+        cm = re.search(r"\w+\s*(<|<=|>|>=)\s*(.+?)\s*$", cond_clean)
+        if cm:
+            op, bound = cm.group(1), cm.group(2).strip()
+            if op == "<":
+                total_expr = f"(long long)({bound})"
+            elif op == "<=":
+                total_expr = f"(long long)(({bound}) + 1)"
+            elif op == ">":
+                total_expr = f"(long long)({bound})"
+            elif op == ">=":
+                total_expr = f"(long long)(({bound}) + 1)"
+        return name, total_expr, "for"
+    m = _LOOP_WHILE_RE.match(stripped)
+    if m:
+        cond = m.group(1).strip()
+        # Use the condition as the loop "name" so the UI shows e.g. `left < right`.
+        # Escape backslashes/quotes for the C string literal.
+        safe = cond.replace("\\", "\\\\").replace('"', '\\"')
+        return safe or f"while@{line_no}", "-1LL", "while"
+    m = _LOOP_DO_RE.match(stripped)
+    if m:
+        return f"do@{line_no}", "-1LL", "do"
+    return None
+
+
 def _instrument(code: str) -> str:
-    """Inject __fc_step__ + variable snapshot calls after each executable line."""
+    """Inject __fc_step__ + variable snapshot + loop tracking calls."""
     lines = code.split("\n")
     out: List[str] = [HEADER]
     in_scope: List[Tuple[str, str, int]] = []  # (name, kind, declared_at_depth)
+    # Each entry: depth_at_which_loop_was_opened (i.e. brace_depth right after the loop's `{`).
+    # When a closing `}` brings depth back below this, we emit __fc_loop_exit().
+    loop_open_depths: List[int] = []
     brace_depth = 0
     prev_nonblank = ""
 
@@ -155,9 +220,35 @@ def _instrument(code: str) -> str:
         opens = stripped.count("{")
         closes = stripped.count("}")
         depth_after = brace_depth + opens - closes
+        indent = line[: len(line) - len(line.lstrip())]
+
+        # --- Loop entry detection (before emitting the line) ---
+        loop_info = _parse_loop_header(stripped, idx)
+        if loop_info is not None:
+            name, total_expr, _kind = loop_info
+            out.append(f'{indent}__fc_loop_enter("{name}", {total_expr});')
+
         out.append(line)
 
-        # 1) Detect new variables coming into scope on this line.
+        # If this line opened a loop, immediately bump the iteration counter
+        # so the first body step sees iter=1.
+        if loop_info is not None:
+            out.append(f"{indent}__fc_loop_iter();")
+            loop_open_depths.append(depth_after)
+
+        # --- Loop exit detection ---
+        # If closing braces dropped depth below one or more loop-open depths, emit exits.
+        while loop_open_depths and depth_after < loop_open_depths[-1]:
+            loop_open_depths.pop()
+            out.append(f"{indent}__fc_loop_exit();")
+            # We also need to re-bump iter for outer loops? No — outer loop's iter
+            # counter is updated independently when control returns to its body start.
+        # --- Per-iteration re-entry: if a closing `}` brings us back to the
+        # immediate loop body depth, the loop's body will re-enter on the
+        # next iteration; the existing `__fc_loop_iter()` after the loop
+        # header will be hit again, so no extra emission here.
+
+        # 1) Variable declarations
         is_func_open = (
             brace_depth == 0
             and opens >= 1
@@ -171,12 +262,12 @@ def _instrument(code: str) -> str:
             for nm, kind in _parse_decls(stripped):
                 in_scope.append((nm, kind, decl_depth))
 
-        # 2) Pop scopes that just closed.
+        # 2) Pop scopes that just closed
         if depth_after < brace_depth + opens:
             in_scope = [v for v in in_scope if v[2] <= depth_after]
         brace_depth = depth_after
 
-        # 3) Decide whether to emit a step marker after this line.
+        # 3) Emit step marker + variable snapshot
         skip_inject = (
             depth_after <= 0
             or not stripped
@@ -186,7 +277,6 @@ def _instrument(code: str) -> str:
             or _UNBRACED_CTRL_RE.match(prev_nonblank)
         )
         if not skip_inject:
-            indent = line[: len(line) - len(line.lstrip())]
             snapshot = _snapshot_call(in_scope)
             out.append(f"{indent}__fc_step__({idx}); {snapshot}")
 
@@ -219,12 +309,12 @@ def _timeout_error(timeout: float, stdin: str, code: str) -> str:
 
 
 # Marker grammar emitted by the instrumented binary into stderr.
-# We parse them in order: each FC starts a new step; FV/FA events that follow
-# belong to that step (until the next FC).
+# Each FC starts a new step; FL/FV/FA events that follow belong to that step.
 _EVENT_RE = re.compile(
-    r"<<FC:(\d+)>>"                       # 1: line number
-    r"|<<FV:([A-Za-z_]\w*)=(-?\d+)>>"     # 2: int name, 3: int value
-    r"|<<FA:([A-Za-z_]\w*)=\[([^\]]*)\]>>"  # 4: array name, 5: comma-joined ints
+    r"<<FC:(\d+)>>"                                # 1: line number
+    r"|<<FL:([^|]+?)\|(-?\d+)\|(-?\d+)>>"          # 2: loop name, 3: iter, 4: total
+    r"|<<FV:([A-Za-z_]\w*)=(-?\d+)>>"              # 5: int name, 6: int value
+    r"|<<FA:([A-Za-z_]\w*)=\[([^\]]*)\]>>"         # 7: array name, 8: comma-joined ints
 )
 
 
@@ -250,14 +340,25 @@ def _parse_events(stderr: str, max_steps: int = 2000):
             }
             seen_names = set()
         elif m.group(2) is not None and current is not None:
-            name, val = m.group(2), int(m.group(3))
+            # Loop frame for this step (innermost active loop).
+            name = m.group(2)
+            iter_n = int(m.group(3))
+            total = int(m.group(4))
+            current["loop"] = {
+                "name": name,
+                # The frontend uses 0-based current; subtract 1 since iter is 1-based.
+                "current": max(0, iter_n - 1),
+                "total": total,
+            }
+        elif m.group(5) is not None and current is not None:
+            name, val = m.group(5), int(m.group(6))
             if name in seen_names:
                 continue
             seen_names.add(name)
             current["variables"].append({"name": name, "value": val, "scope": "local"})
             current["call_stack"][0]["locals"][name] = val
-        elif m.group(4) is not None and current is not None:
-            name, raw = m.group(4), m.group(5)
+        elif m.group(7) is not None and current is not None:
+            name, raw = m.group(7), m.group(8)
             if name in seen_names:
                 continue
             seen_names.add(name)
